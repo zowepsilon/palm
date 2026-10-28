@@ -1,0 +1,4 @@
+module Adder = Mypkg__Adder
+module Multiplier = Mypkg__Multiplier
+
+module Main = Mypkg__Main
