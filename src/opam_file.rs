@@ -19,15 +19,24 @@ pub enum Item {
 
 #[derive(Debug, Clone)]
 pub enum Value {
-    Bool(bool), // true, false
-    Int(i64), // 67_000_670, -42
-    Str(String), // "windows"
-    BinOp(String, Box<Value>, Box<Value>), // os-family != "windows"
-    UnOp(String, Box<Value>), // >= "6.7.0"
-    Option(Box<Value>, Vec<Value>), // "notty" {>= "0.2.3"}
-    Ident(String), // dev, with-test
-    List(Vec<Value>), // [1 2 3]
-    Group(Vec<Value>), // {7 8 9}
+    /// true, false
+    Bool(bool), 
+    /// 67_000_670, -42
+    Int(i64), 
+    /// "windows"
+    Str(String), 
+    /// os-family != "windows"
+    BinOp(String, Box<Value>, Box<Value>), 
+    /// >= "6.7.0"
+    UnOp(String, Box<Value>), 
+    /// "notty" {>= "0.2.3"}
+    Option(Box<Value>, Vec<Value>), 
+    /// dev, with-test
+    Ident(String), 
+    /// [1 2 3]
+    List(Vec<Value>), 
+    /// {7 8 9}
+    Group(Vec<Value>), 
 }
 
 impl From<bool> for Value {
