@@ -125,9 +125,8 @@ fn process_opam_file(env: &mut HashMap<String, Value>, file: File) {
                     _ => (),
                 },
             Item::Section { kind, name, items } =>
-                match &*kind {
-                    "url" => url = Some((name, items)),
-                    _ => (),
+                if kind == "url" {
+                    url = Some((name, items));
                 },
         }
     }

@@ -1,5 +1,6 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::{fs, mem};
 
 use toml::Table;
@@ -10,16 +11,14 @@ use crate::utils;
 pub type Id = Vec<String>;
 pub type IdRef<'a> = &'a <Id as std::ops::Deref>::Target;
 
-const MANIFEST: &'static str = "mog.toml";
-const BUILD_FOLDER: &'static str = ".mog";
-const SOURCE_FOLDER: &'static str = "src";
-const VALID_EXTENSIONS: [&'static str; 2] = ["ml", "mli"];
+const MANIFEST: &str = "mog.toml";
+const BUILD_FOLDER: &str = ".mog";
+const SOURCE_FOLDER: &str = "src";
+const VALID_EXTENSIONS: [&str; 2] = ["ml", "mli"];
 
 #[derive(Debug)]
 pub struct Project {
-    pub name: String,
-    pub root: PathBuf,
-    pub source_root: PathBuf,
+    pub config: ProjectConfig,
     pub sources: HashMap<Id, SourceFile>,
     pub units: HashMap<Id, CompilationUnit>,
 }
@@ -35,28 +34,31 @@ impl Project {
                 Err(_) => panic!("failed to read `mog.toml`"),
             };
 
-        let mut source_root = root.clone();
-        source_root.push(SOURCE_FOLDER);
-
         Project {
-            name,
-            root,
-            source_root,
+            config: ProjectConfig { name, root },
             sources: HashMap::new(),
             units: HashMap::new(),
         }
     }
 
     pub fn walk_sources(&mut self) {
-        WalkDir::new(&self.source_root)
+        let mut source_root = self.config.root.clone();
+        source_root.push(SOURCE_FOLDER);
+
+        let mut walked = WalkDir::new(&source_root)
             .into_iter()
             .collect::<Result<Vec<_>, _>>()
-            .unwrap()
-            .into_iter()
-            .for_each(|entry| self.add_source(entry));
+            .unwrap();
+
+        // to remain deterministic
+        walked.sort_by_cached_key(|entry1| entry1.path().to_owned());
+        
+        for entry in walked {
+            self.add_source(&source_root, entry);
+        }
     }
 
-    fn add_source(&mut self, entry: walkdir::DirEntry) {
+    fn add_source(&mut self, source_root: &Path, entry: walkdir::DirEntry) {
         if !entry.file_type().is_file() { return; }
 
         let Some(extension) = entry.path().extension()
@@ -67,10 +69,10 @@ impl Project {
         }
 
         let source_path = entry.path();
-        let module_path = source_path.strip_prefix(&self.source_root).unwrap();
+        let module_path = source_path.strip_prefix(source_root).unwrap();
         let module_path = module_path.with_extension("");
         let module_path = module_path.to_str().unwrap().to_owned();
-        let mut id = vec![utils::ocaml_capitalize(&self.name)];
+        let mut id = vec![utils::ocaml_capitalize(&self.config.name)];
         id.extend(module_path.split('/').map(utils::ocaml_capitalize));
 
         let source_path = source_path.canonicalize().unwrap();
@@ -84,12 +86,28 @@ impl Project {
         unit.merge(source_path, &extension);
     }
 
+}
+
+impl Project {
     pub fn build_glue(&mut self) {
         let sources = mem::take(&mut self.sources);
+
+        self.units.insert(vec![utils::ocaml_capitalize(&self.config.name)], CompilationUnit::new_glue());
 
         for (id, source) in &sources {
             let Some(impl_file) = &source.impl_file
                 else { unreachable!("source module must have at least an implemntation") };
+
+            if id.len() == 2 && &id[1] == "Main" {
+                assert!(source.intf_file.is_none(), "main module cannot have an interface file");
+                self.units.insert(id.clone(), CompilationUnit::new_main(impl_file.clone()));
+
+                // main module is not part of the root module
+                // self.register_unit(id.to_vec());
+
+                self.register_depends_on(id, &[utils::ocaml_capitalize(&self.config.name)]);
+                continue;
+            } 
 
             match &source.intf_file {
                 None => {
@@ -121,7 +139,7 @@ impl Project {
             let mut deps = utils::ocamldep(impl_file, true);
 
             if let Some(intf_file) = &source.intf_file {
-                deps.extend(utils::ocamldep(intf_file, false).into_iter());
+                deps.extend(utils::ocamldep(intf_file, false));
             }
 
             let parent = &id[..id.len()-1];
@@ -143,7 +161,7 @@ impl Project {
                     }).collect();
             
             for dep in resolved_deps {
-                self.register_depends_on(&id, &dep);
+                self.register_depends_on(id, &dep);
             }
             //println!("{}: {}", id.join("."), resolved_deps.map(|i| i.join(".")).collect::<Vec<_>>().join(", "));
         }
@@ -159,12 +177,12 @@ impl Project {
 
         let parent = &id[..id.len()-1];
         if !self.units.contains_key(parent) {
-            self.units.insert(parent.to_vec(), CompilationUnit::new_glue(parent.to_vec(), &self.root));
+            self.units.insert(parent.to_vec(), CompilationUnit::new_glue());
             self.register_unit(parent.to_vec());
         }
 
         match &mut self.units.get_mut(parent).unwrap().kind {
-            CompilationUnitKind::ModuleGlue { submodules } => {
+            CompilationUnitKind::ModuleGlue { submodules , ..} => {
                 submodules.push(id.clone());
             },
             _ => todo!("merge generated submodules and user-provided submodules")
@@ -179,6 +197,263 @@ impl Project {
     }
 }
 
+impl Project {
+    pub fn has_cycle(&self) -> bool {
+        #[derive(PartialEq)]
+        enum State { Visiting, Visited }
+
+        fn traversal<'p>(project: &'p Project, visited: &mut HashMap<IdRef<'p>, State>, id: IdRef<'p>) -> bool {
+            use std::collections::hash_map::Entry::{Occupied, Vacant};
+            match visited.entry(id) {
+                Vacant(entry) => entry.insert(State::Visiting),
+                Occupied(entry) => return *entry.get() == State::Visiting,
+            };
+
+            let unit = &project.units[id];
+
+            for dep in &unit.dependencies {
+                if traversal(project, visited, dep) { return true }
+            }
+            
+            *visited.get_mut(id).unwrap() = State::Visited;
+            false
+        }
+
+        let pkg_name = utils::ocaml_capitalize(&self.config.name);
+        traversal(self, &mut HashMap::new(), &[pkg_name])
+    }
+
+    pub fn init_build_folder(&mut self) {
+        let mut build_root = self.config.root.clone();
+        build_root.push(BUILD_FOLDER);
+
+        fs::create_dir_all(build_root).unwrap();
+    }
+
+    pub fn preprocess_units(&mut self) {
+        for (id, unit) in &mut self.units {
+            use CompilationUnitKind::*;
+            match &mut unit.kind {
+                ModuleGlue { submodules, glue_file } => {
+                    debug_assert!(glue_file.is_none());
+                    let glue_path = self.config.file_name(id, "ml-glue");
+
+                    let glue = submodules
+                        .iter_mut()
+                        .map(|sub_path| {
+                            let name = sub_path.last().unwrap();
+                            format!("module {} = {}\n", name, sub_path.join("__"))
+                        }).collect::<Vec<_>>().concat();
+                    
+                    utils::write_to_file(&glue_path, &glue).unwrap();
+                    *glue_file = Some(glue_path);
+                },
+                OcamlImpl { impl_source, impl_copied } => {
+                    debug_assert!(impl_copied.is_none());
+                    let impl_path = self.config.file_name(id, "ml");
+                    
+                    utils::copy_file(impl_source, &impl_path).unwrap();
+                    *impl_copied = Some(impl_path);
+                },
+                OcamlImplAndIntf { impl_source, impl_copied, intf_source, intf_copied } => {
+                    debug_assert!(impl_copied.is_none());
+                    debug_assert!(intf_copied.is_none());
+                    let impl_path = self.config.file_name(id, "ml");
+                    let intf_path = self.config.file_name(id, "mli");
+                    
+                    utils::copy_file(impl_source, &impl_path).unwrap();
+                    utils::copy_file(intf_source, &intf_path).unwrap();
+                    *impl_copied = Some(impl_path);
+                    *intf_copied = Some(intf_path);
+                },
+                OCamlMain { impl_source, impl_copied, intf_copied } => {
+                    debug_assert!(impl_copied.is_none());
+                    debug_assert!(intf_copied.is_none());
+
+                    let impl_path = self.config.file_name(id, "ml");
+                    let intf_path = self.config.file_name(id, "mli");
+
+                    utils::copy_file(impl_source, &impl_path).unwrap();
+                    utils::write_to_file(&intf_path, "").unwrap();
+
+                    *impl_copied = Some(impl_path);
+                    *intf_copied = Some(intf_path);
+                },
+            }
+        }
+    }
+
+    fn precompile_glues(&mut self, commands: &mut Vec<(Command, PathBuf)>) {
+        for (id, unit) in &mut self.units {
+            let CompilationUnitKind::ModuleGlue { submodules: _, glue_file } = &unit.kind
+                else { continue; };
+
+            let glue_file = glue_file.as_ref().unwrap();
+            let output = self.config.file_name(id, "cmo");
+
+            let mut cmd = Command::new("ocamlc");
+            cmd
+                .arg("-nopervasives")
+                .arg("-nostdlib")
+                .arg("-no-alias-deps")
+                .arg("-opaque")
+                .arg("-w")
+                .arg("-49")
+                .arg("-c")
+                .arg("-o")
+                .arg(&output)
+                .arg("-impl")
+                .arg(glue_file);
+            commands.push((cmd, output));
+        }
+    }
+
+    fn compile_unit<'s>(&'s self, id: IdRef<'s>, visited: &mut HashSet<IdRef<'s>>, commands: &mut Vec<(Command, PathBuf)>) {
+        if visited.contains(id) {
+            return;
+        }
+        visited.insert(id);
+        
+        let unit = &self.units[id];
+
+        use CompilationUnitKind::*;
+        match &unit.kind {
+            ModuleGlue { submodules, glue_file: _ } => {
+                for sub in submodules {
+                    self.compile_unit(sub, visited, commands);
+                }
+            },
+            OcamlImpl { impl_source: _, impl_copied } => {
+                for dep in &unit.dependencies { self.compile_unit(dep, visited, commands); }
+
+                let output = self.config.file_name(id, "cmo");
+                commands.push((self.generate_build_file_command(&output, id, impl_copied.as_ref().unwrap(), false, false), output));
+            },
+            OcamlImplAndIntf { impl_source: _, impl_copied, intf_source: _, intf_copied } => {
+                for dep in &unit.dependencies { self.compile_unit(dep, visited, commands); }
+
+                let intf_output = self.config.file_name(id, "cmi");
+                let impl_output = self.config.file_name(id, "cmo");
+                commands.push((self.generate_build_file_command(&intf_output, id, intf_copied.as_ref().unwrap(), true, true), intf_output));
+                commands.push((self.generate_build_file_command(&impl_output, id, impl_copied.as_ref().unwrap(), false, true), impl_output));
+            },
+            OCamlMain { impl_source: _, impl_copied, intf_copied } => {
+                for dep in &unit.dependencies { self.compile_unit(dep, visited, commands); }
+
+                let intf_output = self.config.file_name(id, "cmi");
+                let impl_output = self.config.file_name(id, "cmo");
+                commands.push((self.generate_build_file_command(&intf_output, id, intf_copied.as_ref().unwrap(), true, true), intf_output));
+                commands.push((self.generate_build_file_command(&impl_output, id, impl_copied.as_ref().unwrap(), false, true), impl_output));
+            }
+        }
+    }
+
+    fn generate_build_file_command(&self, output: &Path, id: IdRef, source: &Path, intf: bool, has_intf: bool) -> Command {
+        let mut cmd = Command::new("ocamlc");
+        cmd
+            .arg("-no-alias-deps")
+            .arg("-opaque")
+            .arg("-c")
+            .arg("-I")
+            .arg(self.config.object_root());
+        
+        if !intf && has_intf {
+            // https://github.com/ocaml/dune/blob/55b12ccc0c838754c17df67827b21066fbbca9dd/src/dune_rules/module_compilation.ml#L4
+            cmd.arg("-intf-suffix").arg(".ml");
+        }
+
+        cmd
+            .args(id.iter().skip(1).scan(vec![&*id[0]], |partial_id, last| {
+                let arg = ["-open".to_string(), partial_id.join("__")];
+                partial_id.push(&**last);
+                Some(arg)
+            }).flatten())
+            .arg("-o")
+            .arg(output)
+            .arg(if intf { "-intf" } else { "-impl" })
+            .arg(source);
+
+        cmd
+    }
+
+    pub fn compile_units(&mut self) -> Vec<(Command, PathBuf)> {
+        let mut commands = Vec::new();
+
+        self.precompile_glues(&mut commands);
+
+        let mut visited = HashSet::new();
+        let mut main_unit = None;
+        use CompilationUnitKind::*;
+        for (id, unit) in &self.units {
+            if let OCamlMain{..} = unit.kind {
+                main_unit = Some(id);
+                continue;
+            }
+
+            self.compile_unit(id, &mut visited, &mut commands);
+        }
+
+        let root_module = [utils::ocaml_capitalize(&self.config.name)];
+        let lib_output = self.config.file_name(&root_module, "cma");
+        let mut link_cmd = Command::new("ocamlc");
+        link_cmd
+            .arg("-a")
+            .arg("-o")
+            .arg(&lib_output)
+            .args(commands.iter()
+                .map(|(_, out)| out)
+                .filter(|out| out.extension().is_some_and(|ext| ext.to_string_lossy() == "cmo"))
+            );
+
+        if let Some(id)= main_unit {
+            self.compile_unit(id, &mut visited, &mut commands);
+            let main_object_file = self.config.file_name(id, "cmo");
+
+            let mut exec_file = self.config.object_root();
+            exec_file.push(self.config.name.clone());
+            exec_file.set_extension("mlexe");
+
+            let mut exec_cmd = Command::new("ocamlc");
+            exec_cmd
+                .arg("-o")
+                .arg(&exec_file)
+                .arg(&lib_output)
+                .arg(main_object_file);
+
+            commands.push((link_cmd, lib_output));
+            commands.push((exec_cmd, exec_file));
+        } else {
+            commands.push((link_cmd, lib_output));
+        }
+
+        commands
+    }
+}
+
+#[derive(Debug)]
+pub struct ProjectConfig {
+    pub name: String,
+    pub root: PathBuf,
+}
+
+impl ProjectConfig {
+    fn file_name(&self, module_id: IdRef, ext: &str) -> PathBuf {
+        let mut path= self.object_root();
+        path.push(module_id.join("__"));
+        path.set_extension(ext);
+
+        path
+    }
+
+    fn object_root(&self) -> PathBuf {
+        let mut path = self.root.clone();
+        path.push(BUILD_FOLDER);
+        path.push(self.name.clone());
+
+        path
+    }
+}
+
 #[derive(Debug)]
 pub struct SourceFile {
     pub impl_file: Option<PathBuf>,
@@ -190,7 +465,7 @@ impl SourceFile {
         SourceFile { impl_file: None, intf_file: None }
     }
 
-    fn merge<'a, 'b>(&'a mut self, file: PathBuf, extension: &'b str) {
+    fn merge(&mut self, file: PathBuf, extension: &str) {
         match extension {
             "ml" =>
                 if self.impl_file.is_none() {
@@ -213,61 +488,81 @@ fn parse_manifest(manifest_source: &str) -> String {
     let table = manifest_source.parse::<Table>().unwrap();
 
     let name = table["package"].as_table().unwrap()["name"].as_str().unwrap();
-    let name = name.to_string();
-    
-    name
+    name.to_string()
 }
 
 #[derive(Debug)]
 pub enum CompilationUnitKind {
-    ModuleGlue { submodules: Vec<Id> },
-    OcamlImpl,
-    OcamlImplAndIntf {
-        intf_file: PathBuf,
+    ModuleGlue {
+        submodules: Vec<Id>,
+        glue_file: Option<PathBuf>,
     },
+    OcamlImpl {
+        impl_source: PathBuf,
+        impl_copied: Option<PathBuf>,
+    },
+    OcamlImplAndIntf {
+        impl_source: PathBuf,
+        impl_copied: Option<PathBuf>,
+
+        intf_source: PathBuf,
+        intf_copied: Option<PathBuf>,
+    },
+    OCamlMain {
+        impl_source: PathBuf,
+        impl_copied: Option<PathBuf>,
+        intf_copied: Option<PathBuf>,
+    }
 }
 
 #[derive(Debug)]
 pub struct CompilationUnit {
     pub kind: CompilationUnitKind,
-    pub file: PathBuf,
     pub dependencies: Vec<Id>,
     pub dependents: Vec<Id>,
 }
 
 impl CompilationUnit {
-    fn new_glue(id: Id, root: &Path) -> Self {
-        let mut file = PathBuf::from(root);
-        file.push(BUILD_FOLDER);
-        file.push("glue");
-        file.push(id.join("__"));
-        file.add_extension("ml-gen");
-
+    fn new_glue() -> Self {
         CompilationUnit {
             kind: CompilationUnitKind::ModuleGlue {
-                submodules: Vec::new()
+                submodules: Vec::new(),
+                glue_file: None,
             },
-            file,
             dependencies: Vec::new(),
             dependents: Vec::new()
         }
     }
 
-    fn new_impl(file: PathBuf) -> Self {
+    fn new_impl(impl_source: PathBuf) -> Self {
         CompilationUnit {
-            kind: CompilationUnitKind::OcamlImpl,
-            file,
+            kind: CompilationUnitKind::OcamlImpl {
+                impl_source,
+                impl_copied: None,
+            },
             dependencies: Vec::new(),
             dependents: Vec::new()
         }
     }
 
-    fn new_impl_and_intf(impl_file: PathBuf, intf_file: PathBuf) -> Self {
+    fn new_impl_and_intf(impl_source: PathBuf, intf_source: PathBuf) -> Self {
         CompilationUnit {
-            kind: CompilationUnitKind::OcamlImplAndIntf { intf_file },
-            file: impl_file,
+            kind: CompilationUnitKind::OcamlImplAndIntf {
+                impl_source,
+                impl_copied: None,
+                intf_source,
+                intf_copied: None,
+            },
             dependencies: Vec::new(),
             dependents: Vec::new()
+        }
+    }
+
+    fn new_main(impl_source: PathBuf) -> Self {
+        CompilationUnit {
+            kind: CompilationUnitKind::OCamlMain { impl_source, impl_copied: None, intf_copied: None },
+            dependencies: Vec::new(),
+            dependents: Vec::new(),
         }
     }
 }

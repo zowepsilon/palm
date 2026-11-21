@@ -1,4 +1,4 @@
-use std::{collections::HashSet, iter, path::Path, process::Command};
+use std::{collections::HashSet, fs, io, iter, path::Path, process::Command};
 
 /// Mimics the behavior of the OCaml compiler
 /// for uppercasing UTF-8 characters.
@@ -67,8 +67,20 @@ pub fn ocamldep(path: &Path, is_impl: bool) -> HashSet<String> {
     output.pop();
     let parts= output.split(":").last();
     
-    let mut parts = parts.into_iter().last().unwrap().split(' ');
+    let mut parts = parts.into_iter().next_back().unwrap().split(' ');
     let _ = parts.next();
 
     parts.map(ToOwned::to_owned).collect()
+}
+
+pub fn write_to_file<P: AsRef<Path>, C: AsRef<[u8]>>(path: P, contents: C) -> io::Result<()> {
+    let parent = path.as_ref().parent().unwrap();
+    fs::create_dir_all(parent).unwrap();
+    fs::write(path, contents)
+}
+
+pub fn copy_file<P: AsRef<Path>, Q: AsRef<Path>>(from: P, to: Q) -> io::Result<u64> {
+    let parent = to.as_ref().parent().unwrap();
+    fs::create_dir_all(parent).unwrap();
+    fs::copy(from, to)
 }
