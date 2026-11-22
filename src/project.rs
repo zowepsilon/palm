@@ -1,7 +1,9 @@
 use std::collections::{HashMap, HashSet};
+use std::fs::File;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::{fs, mem};
+use std::{fs, io, mem};
 
 use toml::Table;
 use walkdir::WalkDir;
@@ -14,6 +16,7 @@ pub type IdRef<'a> = &'a <Id as std::ops::Deref>::Target;
 const MANIFEST: &str = "mog.toml";
 const BUILD_FOLDER: &str = ".mog";
 const SOURCE_FOLDER: &str = "src";
+const OBJECT_FOLDER: &str = "obj";
 const VALID_EXTENSIONS: [&str; 2] = ["ml", "mli"];
 
 #[derive(Debug)]
@@ -45,13 +48,13 @@ impl Project {
         let mut source_root = self.config.root.clone();
         source_root.push(SOURCE_FOLDER);
 
-        let mut walked = WalkDir::new(&source_root)
+        let walked = WalkDir::new(&source_root)
             .into_iter()
             .collect::<Result<Vec<_>, _>>()
             .unwrap();
 
         // to remain deterministic
-        walked.sort_by_cached_key(|entry1| entry1.path().to_owned());
+        //walked.sort_by_cached_key(|entry1| entry1.path().to_owned());
         
         for entry in walked {
             self.add_source(&source_root, entry);
@@ -236,7 +239,7 @@ impl Project {
             match &mut unit.kind {
                 ModuleGlue { submodules, glue_file } => {
                     debug_assert!(glue_file.is_none());
-                    let glue_path = self.config.file_name(id, "ml-glue");
+                    let glue_path = self.config.source_file(id, "ml-glue");
 
                     let glue = submodules
                         .iter_mut()
@@ -250,19 +253,19 @@ impl Project {
                 },
                 OcamlImpl { impl_source, impl_copied } => {
                     debug_assert!(impl_copied.is_none());
-                    let impl_path = self.config.file_name(id, "ml");
+                    let impl_path = self.config.source_file(id, "ml");
                     
-                    utils::copy_file(impl_source, &impl_path).unwrap();
+                    self.config.copy_file_and_prepend_line(impl_source, &impl_path).unwrap();
                     *impl_copied = Some(impl_path);
                 },
                 OcamlImplAndIntf { impl_source, impl_copied, intf_source, intf_copied } => {
                     debug_assert!(impl_copied.is_none());
                     debug_assert!(intf_copied.is_none());
-                    let impl_path = self.config.file_name(id, "ml");
-                    let intf_path = self.config.file_name(id, "mli");
+                    let impl_path = self.config.source_file(id, "ml");
+                    let intf_path = self.config.source_file(id, "mli");
                     
-                    utils::copy_file(impl_source, &impl_path).unwrap();
-                    utils::copy_file(intf_source, &intf_path).unwrap();
+                    self.config.copy_file_and_prepend_line(impl_source, &impl_path).unwrap();
+                    self.config.copy_file_and_prepend_line(intf_source, &intf_path).unwrap();
                     *impl_copied = Some(impl_path);
                     *intf_copied = Some(intf_path);
                 },
@@ -270,10 +273,10 @@ impl Project {
                     debug_assert!(impl_copied.is_none());
                     debug_assert!(intf_copied.is_none());
 
-                    let impl_path = self.config.file_name(id, "ml");
-                    let intf_path = self.config.file_name(id, "mli");
+                    let impl_path = self.config.source_file(id, "ml");
+                    let intf_path = self.config.source_file(id, "mli");
 
-                    utils::copy_file(impl_source, &impl_path).unwrap();
+                    self.config.copy_file_and_prepend_line(impl_source, &impl_path).unwrap();
                     utils::write_to_file(&intf_path, "").unwrap();
 
                     *impl_copied = Some(impl_path);
@@ -289,7 +292,7 @@ impl Project {
                 else { continue; };
 
             let glue_file = glue_file.as_ref().unwrap();
-            let output = self.config.file_name(id, "cmo");
+            let output = self.config.object_file(id, "cmo");
 
             let mut cmd = Command::new("ocamlc");
             cmd
@@ -326,22 +329,22 @@ impl Project {
             OcamlImpl { impl_source: _, impl_copied } => {
                 for dep in &unit.dependencies { self.compile_unit(dep, visited, commands); }
 
-                let output = self.config.file_name(id, "cmo");
+                let output = self.config.object_file(id, "cmo");
                 commands.push((self.generate_build_file_command(&output, id, impl_copied.as_ref().unwrap(), false, false), output));
             },
             OcamlImplAndIntf { impl_source: _, impl_copied, intf_source: _, intf_copied } => {
                 for dep in &unit.dependencies { self.compile_unit(dep, visited, commands); }
 
-                let intf_output = self.config.file_name(id, "cmi");
-                let impl_output = self.config.file_name(id, "cmo");
+                let intf_output = self.config.object_file(id, "cmi");
+                let impl_output = self.config.object_file(id, "cmo");
                 commands.push((self.generate_build_file_command(&intf_output, id, intf_copied.as_ref().unwrap(), true, true), intf_output));
                 commands.push((self.generate_build_file_command(&impl_output, id, impl_copied.as_ref().unwrap(), false, true), impl_output));
             },
             OCamlMain { impl_source: _, impl_copied, intf_copied } => {
                 for dep in &unit.dependencies { self.compile_unit(dep, visited, commands); }
 
-                let intf_output = self.config.file_name(id, "cmi");
-                let impl_output = self.config.file_name(id, "cmo");
+                let intf_output = self.config.object_file(id, "cmi");
+                let impl_output = self.config.object_file(id, "cmo");
                 commands.push((self.generate_build_file_command(&intf_output, id, intf_copied.as_ref().unwrap(), true, true), intf_output));
                 commands.push((self.generate_build_file_command(&impl_output, id, impl_copied.as_ref().unwrap(), false, true), impl_output));
             }
@@ -380,6 +383,7 @@ impl Project {
         let mut commands = Vec::new();
 
         self.precompile_glues(&mut commands);
+        fs::create_dir_all(self.config.object_root()).unwrap();
 
         let mut visited = HashSet::new();
         let mut main_unit = None;
@@ -394,7 +398,7 @@ impl Project {
         }
 
         let root_module = [utils::ocaml_capitalize(&self.config.name)];
-        let lib_output = self.config.file_name(&root_module, "cma");
+        let lib_output = self.config.object_file(&root_module, "cma");
         let mut link_cmd = Command::new("ocamlc");
         link_cmd
             .arg("-a")
@@ -407,7 +411,7 @@ impl Project {
 
         if let Some(id)= main_unit {
             self.compile_unit(id, &mut visited, &mut commands);
-            let main_object_file = self.config.file_name(id, "cmo");
+            let main_object_file = self.config.object_file(id, "cmo");
 
             let mut exec_file = self.config.object_root();
             exec_file.push(self.config.name.clone());
@@ -437,20 +441,56 @@ pub struct ProjectConfig {
 }
 
 impl ProjectConfig {
-    fn file_name(&self, module_id: IdRef, ext: &str) -> PathBuf {
-        let mut path= self.object_root();
+    fn source_file(&self, module_id: IdRef, ext: &str) -> PathBuf {
+        let mut path= self.source_root();
+        //path.push(module_id.join("__"));
         path.push(module_id.join("__"));
+        //path.extend(module_id);
         path.set_extension(ext);
 
         path
     }
 
+    fn object_file(&self, module_id: IdRef, ext: &str) -> PathBuf {
+        let mut path= self.object_root();
+        path.push(module_id.join("__"));
+        //path.extend(module_id);
+        path.set_extension(ext);
+
+        path
+    }
+
+    fn source_root(&self) -> PathBuf {
+        let mut path = self.root.clone();
+        path.push(BUILD_FOLDER);
+        path.push(self.name.clone());
+        path.push(SOURCE_FOLDER);
+
+        path
+    } 
+
     fn object_root(&self) -> PathBuf {
         let mut path = self.root.clone();
         path.push(BUILD_FOLDER);
         path.push(self.name.clone());
+        path.push(OBJECT_FOLDER);
 
         path
+    }
+
+    fn copy_file_and_prepend_line(&self, from: &Path, to: &Path) -> io::Result<()> {
+        let mut from_file = File::open(from)?;
+        utils::ensure_parent_exists(to)?;
+        let mut to_file = File::create(to)?;
+
+        
+        let virtual_path = from.strip_prefix(self.root.clone()).unwrap();
+        let directive = format!("# 0 \"{}\"\n", virtual_path.display());
+
+        to_file.write_all(directive.as_bytes())?;
+        io::copy(&mut from_file, &mut to_file)?;
+
+        Ok(())
     }
 }
 

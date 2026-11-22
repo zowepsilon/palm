@@ -7,6 +7,7 @@ mod opam_file;
 mod project;
 mod utils;
 
+#[expect(unused)]
 fn dependency_graph(project: &Project) {
     for (id, unit) in &project.units {
         println!("{}", id.join("."));
@@ -75,24 +76,20 @@ fn main() {
     //    println!("{}", out.display());
     //}
 
-    let mut ok_were_done = false;
+    let mut ok = true;
     for (c, _) in &mut cmds {
-        if ok_were_done { continue; }
+        let status = c.status().unwrap();
 
-        let output = c.output().unwrap();
-        if !output.stderr.is_empty() {
-            ok_were_done = true;
-            println!("{}\n  {}", c.get_program().display(), c.get_args().map(|x| format!("{}", x.display())).collect::<Vec<String>>().join("\n  "));
-            println!("{}", String::from_utf8_lossy(&output.stderr));
-            println!("---------/!\\-- BUILD UNSUCESSFUL.");
+        if !status.success() {
+            ok = false;
+            //println!("{}\n  {}", c.get_program().display(), c.get_args().map(|x| x.display().to_string()).collect::<Vec<String>>().join("\n  "));
+            break;
         }
     }
 
-    if ok_were_done {
-        println!("Built `{}` unsuccessfully...", project.config.name);
-        dependency_graph(&project);
-    } else {
-        let binary = cmds.last().unwrap().1.clone();
+    if ok {
+        let full_path_binary = cmds.last().unwrap().1.clone();
+        let binary = full_path_binary.strip_prefix(project.config.root).unwrap();
         println!("Built `{}` successfully to {}!", project.config.name, binary.display());
     }
 

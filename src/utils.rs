@@ -73,14 +73,20 @@ pub fn ocamldep(path: &Path, is_impl: bool) -> HashSet<String> {
     parts.map(ToOwned::to_owned).collect()
 }
 
-pub fn write_to_file<P: AsRef<Path>, C: AsRef<[u8]>>(path: P, contents: C) -> io::Result<()> {
+pub fn ensure_parent_exists<P: AsRef<Path>>(path: P) -> io::Result<()> {
     let parent = path.as_ref().parent().unwrap();
     fs::create_dir_all(parent).unwrap();
+
+    Ok(())
+}
+
+pub fn write_to_file<P: AsRef<Path>, C: AsRef<[u8]>>(path: P, contents: C) -> io::Result<()> {
+    ensure_parent_exists(&path)?;
     fs::write(path, contents)
 }
 
+#[expect(dead_code)]
 pub fn copy_file<P: AsRef<Path>, Q: AsRef<Path>>(from: P, to: Q) -> io::Result<u64> {
-    let parent = to.as_ref().parent().unwrap();
-    fs::create_dir_all(parent).unwrap();
+    ensure_parent_exists(&from)?;
     fs::copy(from, to)
 }
