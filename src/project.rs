@@ -13,8 +13,8 @@ use crate::utils;
 pub type Id = Vec<String>;
 pub type IdRef<'a> = &'a <Id as std::ops::Deref>::Target;
 
-const MANIFEST: &str = "mog.toml";
-const BUILD_FOLDER: &str = ".mog";
+const MANIFEST: &str = "palm.toml";
+const BUILD_FOLDER: &str = ".palm";
 const SOURCE_FOLDER: &str = "src";
 const OBJECT_FOLDER: &str = "obj";
 const VALID_EXTENSIONS: [&str; 2] = ["ml", "mli"];
@@ -34,7 +34,7 @@ impl Project {
         let name =
             match fs::read_to_string(&manifest_path) {
                 Ok(contents) => parse_manifest(&contents),
-                Err(_) => panic!("failed to read `mog.toml`"),
+                Err(_) => panic!("failed to read `{}`", MANIFEST),
             };
 
         Project {
