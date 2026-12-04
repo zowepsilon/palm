@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -8,10 +8,8 @@ use std::{fs, io, mem};
 use toml::Table;
 use walkdir::WalkDir;
 
+use crate::module_id::ModuleId;
 use crate::utils;
-
-pub type Id = Vec<String>;
-pub type IdRef<'a> = &'a <Id as std::ops::Deref>::Target;
 
 const MANIFEST: &str = "palm.toml";
 const BUILD_FOLDER: &str = ".palm";
@@ -22,8 +20,8 @@ const VALID_EXTENSIONS: [&str; 2] = ["ml", "mli"];
 #[derive(Debug)]
 pub struct Project {
     pub config: ProjectConfig,
-    pub sources: HashMap<Id, SourceFile>,
-    pub units: HashMap<Id, CompilationUnit>,
+    pub sources: BTreeMap<ModuleId, SourceFile>,
+    pub units: BTreeMap<ModuleId, CompilationUnit>,
 }
 
 impl Project {
@@ -39,8 +37,8 @@ impl Project {
 
         Project {
             config: ProjectConfig { name, root },
-            sources: HashMap::new(),
-            units: HashMap::new(),
+            sources: BTreeMap::new(),
+            units: BTreeMap::new(),
         }
     }
 
@@ -75,8 +73,8 @@ impl Project {
         let module_path = source_path.strip_prefix(source_root).unwrap();
         let module_path = module_path.with_extension("");
         let module_path = module_path.to_str().unwrap().to_owned();
-        let mut id = vec![utils::ocaml_capitalize(&self.config.name)];
-        id.extend(module_path.split('/').map(utils::ocaml_capitalize));
+        let id = module_path.split('/')
+            .fold(self.config.root_module(), |id, name| id.child(name));
 
         let source_path = source_path.canonicalize().unwrap();
 
@@ -95,20 +93,20 @@ impl Project {
     pub fn build_glue(&mut self) {
         let sources = mem::take(&mut self.sources);
 
-        self.units.insert(vec![utils::ocaml_capitalize(&self.config.name)], CompilationUnit::new_glue());
+        self.units.insert(self.config.root_module(), CompilationUnit::new_glue());
 
         for (id, source) in &sources {
             let Some(impl_file) = &source.impl_file
                 else { unreachable!("source module must have at least an implemntation") };
 
-            if id.len() == 2 && &id[1] == "Main" {
+            if id.depth() == 1 && id.name() == "Main" {
                 assert!(source.intf_file.is_none(), "main module cannot have an interface file");
                 self.units.insert(id.clone(), CompilationUnit::new_main(impl_file.clone()));
 
                 // main module is not part of the root module
-                // self.register_unit(id.to_vec());
+                // self.register_unit(id.clone());
 
-                self.register_depends_on(id, &[utils::ocaml_capitalize(&self.config.name)]);
+                self.register_depends_on(id, &self.config.root_module());
                 continue;
             } 
 
@@ -126,7 +124,7 @@ impl Project {
                 },
             }
 
-            self.register_unit(id.to_vec());
+            self.register_unit(id.clone());
         }
 
         self.sources = sources;
@@ -145,58 +143,53 @@ impl Project {
                 deps.extend(utils::ocamldep(intf_file, false));
             }
 
-            let parent = &id[..id.len()-1];
             let resolved_deps: Vec<_> =
                 deps.into_iter()
                     .filter_map(|referenced_name| {
-                        let mut dependency_tries = parent.to_vec();
-                        dependency_tries.push(referenced_name);
-
-                        while dependency_tries.len() > 1 && !self.units.contains_key(&dependency_tries) {
-                            dependency_tries.remove(dependency_tries.len()-2);
+                        // look for the module in the enclosing scopes, innermost first
+                        let mut scope = id.parent();
+                        while let Some(s) = scope {
+                            let candidate = s.child(&referenced_name);
+                            if self.units.contains_key(&candidate) {
+                                return Some(candidate);
+                            }
+                            scope = s.parent();
                         }
-                        
-                        if dependency_tries.len() == 1 {
-                            None
-                        } else {
-                            Some(dependency_tries)
-                        }
+                        None
                     }).collect();
-            
+
             for dep in resolved_deps {
                 self.register_depends_on(id, &dep);
             }
-            //println!("{}: {}", id.join("."), resolved_deps.map(|i| i.join(".")).collect::<Vec<_>>().join(", "));
+            //println!("{id}: {}", resolved_deps.iter().map(ToString::to_string).collect::<Vec<_>>().join(", "));
         }
 
         self.sources = sources;
     }
 
-    fn register_unit(&mut self, id: Id) {
-        // top-level modules don't have a parent with an empty path
-        if id.len() <= 1 {
-            return;
+    fn register_unit(&mut self, id: ModuleId) {
+        // the package's root module has no parent
+        let Some(parent) = id.parent()
+            else { return; };
+
+        if !self.units.contains_key(&parent) {
+            self.units.insert(parent.clone(), CompilationUnit::new_glue());
+            self.register_unit(parent.clone());
         }
 
-        let parent = &id[..id.len()-1];
-        if !self.units.contains_key(parent) {
-            self.units.insert(parent.to_vec(), CompilationUnit::new_glue());
-            self.register_unit(parent.to_vec());
-        }
-
-        match &mut self.units.get_mut(parent).unwrap().kind {
+        match &mut self.units.get_mut(&parent).unwrap().kind {
             CompilationUnitKind::ModuleGlue { submodules , ..} => {
                 submodules.push(id.clone());
             },
             _ => todo!("merge generated submodules and user-provided submodules")
         }
 
-        self.register_depends_on(parent, &id);
+        self.register_depends_on(&parent, &id);
     }
 
-    fn register_depends_on(&mut self, dependent: IdRef, dependency: IdRef) {
-        self.units.get_mut(dependent).unwrap().dependencies.push(dependency.to_vec());
-        self.units.get_mut(dependency).unwrap().dependents.push(dependent.to_vec());
+    fn register_depends_on(&mut self, dependent: &ModuleId, dependency: &ModuleId) {
+        self.units.get_mut(dependent).unwrap().dependencies.push(dependency.clone());
+        self.units.get_mut(dependency).unwrap().dependents.push(dependent.clone());
     }
 }
 
@@ -205,7 +198,7 @@ impl Project {
         #[derive(PartialEq)]
         enum State { Visiting, Visited }
 
-        fn traversal<'p>(project: &'p Project, visited: &mut HashMap<IdRef<'p>, State>, id: IdRef<'p>) -> bool {
+        fn traversal<'p>(project: &'p Project, visited: &mut HashMap<&'p ModuleId, State>, id: &'p ModuleId) -> bool {
             use std::collections::hash_map::Entry::{Occupied, Vacant};
             match visited.entry(id) {
                 Vacant(entry) => entry.insert(State::Visiting),
@@ -222,8 +215,7 @@ impl Project {
             false
         }
 
-        let pkg_name = utils::ocaml_capitalize(&self.config.name);
-        traversal(self, &mut HashMap::new(), &[pkg_name])
+        traversal(self, &mut HashMap::new(), &self.config.root_module())
     }
 
     pub fn init_build_folder(&mut self) {
@@ -242,11 +234,9 @@ impl Project {
                     let glue_path = self.config.source_file(id, "ml-glue");
 
                     let glue = submodules
-                        .iter_mut()
-                        .map(|sub_path| {
-                            let name = sub_path.last().unwrap();
-                            format!("module {} = {}\n", name, sub_path.join("__"))
-                        }).collect::<Vec<_>>().concat();
+                        .iter()
+                        .map(|sub| format!("module {} = {}\n", sub.name(), sub.mangled()))
+                        .collect::<Vec<_>>().concat();
                     
                     utils::write_to_file(&glue_path, &glue).unwrap();
                     *glue_file = Some(glue_path);
@@ -311,7 +301,7 @@ impl Project {
         }
     }
 
-    fn compile_unit<'s>(&'s self, id: IdRef<'s>, visited: &mut HashSet<IdRef<'s>>, commands: &mut Vec<(Command, PathBuf)>) {
+    fn compile_unit<'s>(&'s self, id: &'s ModuleId, visited: &mut HashSet<&'s ModuleId>, commands: &mut Vec<(Command, PathBuf)>) {
         if visited.contains(id) {
             return;
         }
@@ -351,7 +341,7 @@ impl Project {
         }
     }
 
-    fn generate_build_file_command(&self, output: &Path, id: IdRef, source: &Path, intf: bool, has_intf: bool) -> Command {
+    fn generate_build_file_command(&self, output: &Path, id: &ModuleId, source: &Path, intf: bool, has_intf: bool) -> Command {
         let mut cmd = Command::new("ocamlc");
         cmd
             .arg("-no-alias-deps")
@@ -366,11 +356,7 @@ impl Project {
         }
 
         cmd
-            .args(id.iter().skip(1).scan(vec![&*id[0]], |partial_id, last| {
-                let arg = ["-open".to_string(), partial_id.join("__")];
-                partial_id.push(&**last);
-                Some(arg)
-            }).flatten())
+            .args(id.ancestors().flat_map(|ancestor| ["-open".to_string(), ancestor.mangled()]))
             .arg("-o")
             .arg(output)
             .arg(if intf { "-intf" } else { "-impl" })
@@ -397,8 +383,7 @@ impl Project {
             self.compile_unit(id, &mut visited, &mut commands);
         }
 
-        let root_module = [utils::ocaml_capitalize(&self.config.name)];
-        let lib_output = self.config.object_file(&root_module, "cma");
+        let lib_output = self.config.object_file(&self.config.root_module(), "cma");
         let mut link_cmd = Command::new("ocamlc");
         link_cmd
             .arg("-a")
@@ -441,20 +426,21 @@ pub struct ProjectConfig {
 }
 
 impl ProjectConfig {
-    fn source_file(&self, module_id: IdRef, ext: &str) -> PathBuf {
+    pub fn root_module(&self) -> ModuleId {
+        ModuleId::root(&self.name)
+    }
+
+    fn source_file(&self, module_id: &ModuleId, ext: &str) -> PathBuf {
         let mut path= self.source_root();
-        //path.push(module_id.join("__"));
-        path.push(module_id.join("__"));
-        //path.extend(module_id);
+        path.push(module_id.mangled());
         path.set_extension(ext);
 
         path
     }
 
-    fn object_file(&self, module_id: IdRef, ext: &str) -> PathBuf {
+    fn object_file(&self, module_id: &ModuleId, ext: &str) -> PathBuf {
         let mut path= self.object_root();
-        path.push(module_id.join("__"));
-        //path.extend(module_id);
+        path.push(module_id.mangled());
         path.set_extension(ext);
 
         path
@@ -534,7 +520,7 @@ fn parse_manifest(manifest_source: &str) -> String {
 #[derive(Debug)]
 pub enum CompilationUnitKind {
     ModuleGlue {
-        submodules: Vec<Id>,
+        submodules: Vec<ModuleId>,
         glue_file: Option<PathBuf>,
     },
     OcamlImpl {
@@ -558,8 +544,8 @@ pub enum CompilationUnitKind {
 #[derive(Debug)]
 pub struct CompilationUnit {
     pub kind: CompilationUnitKind,
-    pub dependencies: Vec<Id>,
-    pub dependents: Vec<Id>,
+    pub dependencies: Vec<ModuleId>,
+    pub dependents: Vec<ModuleId>,
 }
 
 impl CompilationUnit {

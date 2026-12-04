@@ -1,4 +1,4 @@
-use std::{collections::HashSet, fs, io, iter, path::Path, process::Command};
+use std::{collections::BTreeSet, fs, io, iter, path::Path, process::Command};
 
 /// Mimics the behavior of the OCaml compiler
 /// for uppercasing UTF-8 characters.
@@ -54,7 +54,7 @@ pub fn ocaml_capitalize(name: &str) -> String {
     iter::once(first).chain(chars).collect()
 }
 
-pub fn ocamldep(path: &Path, is_impl: bool) -> HashSet<String> {
+pub fn ocamldep(path: &Path, is_impl: bool) -> BTreeSet<String> {
     let output = Command::new("ocamldep")
         .arg("-modules")
         .arg("-one-line")
@@ -73,20 +73,20 @@ pub fn ocamldep(path: &Path, is_impl: bool) -> HashSet<String> {
     parts.map(ToOwned::to_owned).collect()
 }
 
-pub fn ensure_parent_exists<P: AsRef<Path>>(path: P) -> io::Result<()> {
+pub fn ensure_parent_exists(path: impl AsRef<Path>) -> io::Result<()> {
     let parent = path.as_ref().parent().unwrap();
-    fs::create_dir_all(parent).unwrap();
+    fs::create_dir_all(parent)?;
 
     Ok(())
 }
 
-pub fn write_to_file<P: AsRef<Path>, C: AsRef<[u8]>>(path: P, contents: C) -> io::Result<()> {
+pub fn write_to_file(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> io::Result<()> {
     ensure_parent_exists(&path)?;
     fs::write(path, contents)
 }
 
 #[expect(dead_code)]
-pub fn copy_file<P: AsRef<Path>, Q: AsRef<Path>>(from: P, to: Q) -> io::Result<u64> {
-    ensure_parent_exists(&from)?;
+pub fn copy_file(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<u64> {
+    ensure_parent_exists(&to)?;
     fs::copy(from, to)
 }

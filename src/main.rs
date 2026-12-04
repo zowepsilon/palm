@@ -1,8 +1,10 @@
 use std::collections::HashSet;
 use std::{env, fs};
 
+use crate::module_id::ModuleId;
 use crate::project::Project;
 
+mod module_id;
 mod opam_file;
 mod project;
 mod utils;
@@ -10,7 +12,7 @@ mod utils;
 #[expect(unused)]
 fn dependency_graph(project: &Project) {
     for (id, unit) in &project.units {
-        println!("{}", id.join("."));
+        println!("{id}");
 
         //match &unit.kind {
         //    CUnitKind::ModuleGlue { submodules } => {
@@ -21,13 +23,13 @@ fn dependency_graph(project: &Project) {
         //        println!("  ml, mli: {}", intf_file.display()),
         //}
 
-        println!("  dependencies: {}", unit.dependencies.iter().map(|x| x.join(".")).collect::<Vec<String>>().join(", "));
-        println!("  dependents: {}", unit.dependents.iter().map(|x| x.join(".")).collect::<Vec<String>>().join(", "));
+        println!("  dependencies: {}", unit.dependencies.iter().map(ToString::to_string).collect::<Vec<String>>().join(", "));
+        println!("  dependents: {}", unit.dependents.iter().map(ToString::to_string).collect::<Vec<String>>().join(", "));
     }
 }
 
 #[allow(dead_code)]
-fn build_order<'p>(project: &'p Project, visited: &mut HashSet<project::IdRef<'p>>, id: project::IdRef<'p>) {
+fn build_order<'p>(project: &'p Project, visited: &mut HashSet<&'p ModuleId>, id: &'p ModuleId) {
     if visited.contains(id) {
         return;
     }
@@ -40,7 +42,7 @@ fn build_order<'p>(project: &'p Project, visited: &mut HashSet<project::IdRef<'p
         build_order(project, visited, dep);
     }
 
-    println!("{}", id.join("."));
+    println!("{id}");
 
     //match &unit.kind {
     //    CUnitKind::ModuleGlue { submodules } => {
@@ -93,7 +95,6 @@ fn main() {
         println!("Built `{}` successfully to {}!", project.config.name, binary.display());
     }
 
-    //let pkg_name = utils::ocaml_capitalize(&project.name);
     //dependency_graph(&project);
-    //build_order(&project, &mut HashSet::new(), &[pkg_name]);
+    //build_order(&project, &mut HashSet::new(), &project.config.root_module());
 }
