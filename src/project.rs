@@ -1,145 +1,86 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fs::File;
-use std::io::Write;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::{fs, io, mem};
+use std::{fs, io};
 
-use toml::Table;
+use eros::{Result, IntoUnion};
 use walkdir::WalkDir;
 
+use crate::config::{ProjectConfig, SOURCE_FOLDER};
 use crate::module_id::ModuleId;
+use crate::state::{DummyState, Generated, Source, SourceFiles, Unit, Units};
 use crate::utils;
 
-const MANIFEST: &str = "palm.toml";
-const BUILD_FOLDER: &str = ".palm";
-const SOURCE_FOLDER: &str = "src";
-const OBJECT_FOLDER: &str = "obj";
-const VALID_EXTENSIONS: [&str; 2] = ["ml", "mli"];
-
 #[derive(Debug)]
-pub struct Project {
+pub struct Project<State> {
     pub config: ProjectConfig,
-    pub sources: BTreeMap<ModuleId, SourceFile>,
-    pub units: BTreeMap<ModuleId, CompilationUnit>,
+    pub state: State,
 }
 
-impl Project {
-    pub fn new(root: PathBuf) -> Self {
-        let mut manifest_path = root.clone();
-        manifest_path.push(MANIFEST);
-
-        let name =
-            match fs::read_to_string(&manifest_path) {
-                Ok(contents) => parse_manifest(&contents),
-                Err(_) => panic!("failed to read `{}`", MANIFEST),
-            };
-
-        Project {
-            config: ProjectConfig { name, root },
-            sources: BTreeMap::new(),
-            units: BTreeMap::new(),
-        }
+impl Project<DummyState> {
+    pub fn from_config(config: ProjectConfig) -> Project<DummyState> {
+        Project { config, state: DummyState }
     }
 
-    pub fn walk_sources(&mut self) {
+    pub fn walk_sources(self) -> Result<Project<SourceFiles>, (walkdir::Error,)> {
         let mut source_root = self.config.root.clone();
         source_root.push(SOURCE_FOLDER);
 
-        let walked = WalkDir::new(&source_root)
+        let walked: Vec<_> = WalkDir::new(&source_root)
             .into_iter()
-            .collect::<Result<Vec<_>, _>>()
-            .unwrap();
+            .collect::<std::result::Result<_, _>>()
+            .union()?;
 
         // to remain deterministic
         //walked.sort_by_cached_key(|entry1| entry1.path().to_owned());
+
+        let mut sources = SourceFiles(Default::default());
         
         for entry in walked {
-            self.add_source(&source_root, entry);
-        }
-    }
-
-    fn add_source(&mut self, source_root: &Path, entry: walkdir::DirEntry) {
-        if !entry.file_type().is_file() { return; }
-
-        let Some(extension) = entry.path().extension()
-            else { return; };
-        let extension = extension.to_str().unwrap().to_owned();
-        if !VALID_EXTENSIONS.contains(&extension.as_str()) {
-            return;
+            sources.add(&source_root, self.config.root_module(), entry);
         }
 
-        let source_path = entry.path();
-        let module_path = source_path.strip_prefix(source_root).unwrap();
-        let module_path = module_path.with_extension("");
-        let module_path = module_path.to_str().unwrap().to_owned();
-        let id = module_path.split('/')
-            .fold(self.config.root_module(), |id, name| id.child(name));
-
-        let source_path = source_path.canonicalize().unwrap();
-
-        if !self.sources.contains_key(&id) {
-            self.sources.insert(id.clone(), SourceFile::empty());
-        }
-
-        let unit = self.sources.get_mut(&id).unwrap();
-
-        unit.merge(source_path, &extension);
+        Ok(Project { config: self.config, state: sources })
     }
 
 }
 
-impl Project {
-    pub fn build_glue(&mut self) {
-        let sources = mem::take(&mut self.sources);
+impl Project<SourceFiles> {
+    pub fn compute_dependencies(self) -> Project<Units<Source>> {
+        let mut units = Units::<Source>(Default::default());
 
-        self.units.insert(self.config.root_module(), CompilationUnit::new_glue());
+        units.0.insert(self.config.root_module(), Unit::<Source>::new_glue());
 
-        for (id, source) in &sources {
-            let Some(impl_file) = &source.impl_file
+        for (id, source) in &self.state.0 {
+            let Some(impl_file) = &source.impl_
                 else { unreachable!("source module must have at least an implemntation") };
 
             if id.depth() == 1 && id.name() == "Main" {
-                assert!(source.intf_file.is_none(), "main module cannot have an interface file");
-                self.units.insert(id.clone(), CompilationUnit::new_main(impl_file.clone()));
+                assert!(source.intf_.is_none(), "main module cannot have an interface file");
+                units.0.insert(id.clone(), Unit::<Source>::new_main(impl_file.clone()));
 
                 // main module is not part of the root module
-                // self.register_unit(id.clone());
+                // self.register(id.clone());
 
-                self.register_depends_on(id, &self.config.root_module());
+                units.register_dependency(id, &self.config.root_module());
                 continue;
             } 
 
-            match &source.intf_file {
-                None => {
-                    self.units.insert(id.clone(), CompilationUnit::new_impl(
-                        impl_file.clone()
-                    ));
-                },
-                Some(intf_file) => {
-                    self.units.insert(id.clone(), CompilationUnit::new_impl_and_intf(
-                        impl_file.clone(),
-                        intf_file.clone(),
-                    ));
-                },
-            }
+            units.0.insert(id.clone(), Unit::<Source>::new_module(
+                impl_file.clone(),
+                source.intf_.clone()
+            ));
 
-            self.register_unit(id.clone());
+            units.register(id.clone());
         }
 
-        self.sources = sources;
-    }
-
-    pub fn build_dep_with_ocamldep(&mut self) {
-        let sources = mem::take(&mut self.sources);
-
-        for (id, source) in &sources {
-            let Some(impl_file) = &source.impl_file
+        for (id, source) in &self.state.0 {
+            let Some(impl_file) = &source.impl_
                 else { unreachable!("source module must have at least an implemntation") };
 
             let mut deps = utils::ocamldep(impl_file, true);
 
-            if let Some(intf_file) = &source.intf_file {
+            if let Some(intf_file) = &source.intf_ {
                 deps.extend(utils::ocamldep(intf_file, false));
             }
 
@@ -150,7 +91,7 @@ impl Project {
                         let mut scope = id.parent();
                         while let Some(s) = scope {
                             let candidate = s.child(&referenced_name);
-                            if self.units.contains_key(&candidate) {
+                            if units.0.contains_key(&candidate) {
                                 return Some(candidate);
                             }
                             scope = s.parent();
@@ -159,129 +100,97 @@ impl Project {
                     }).collect();
 
             for dep in resolved_deps {
-                self.register_depends_on(id, &dep);
+                units.register_dependency(id, &dep);
             }
             //println!("{id}: {}", resolved_deps.iter().map(ToString::to_string).collect::<Vec<_>>().join(", "));
         }
 
-        self.sources = sources;
-    }
-
-    fn register_unit(&mut self, id: ModuleId) {
-        // the package's root module has no parent
-        let Some(parent) = id.parent()
-            else { return; };
-
-        if !self.units.contains_key(&parent) {
-            self.units.insert(parent.clone(), CompilationUnit::new_glue());
-            self.register_unit(parent.clone());
+        Project::<Units<Source>> {
+            config: self.config,
+            state: units,
         }
-
-        match &mut self.units.get_mut(&parent).unwrap().kind {
-            CompilationUnitKind::ModuleGlue { submodules , ..} => {
-                submodules.push(id.clone());
-            },
-            _ => todo!("merge generated submodules and user-provided submodules")
-        }
-
-        self.register_depends_on(&parent, &id);
     }
 
-    fn register_depends_on(&mut self, dependent: &ModuleId, dependency: &ModuleId) {
-        self.units.get_mut(dependent).unwrap().dependencies.push(dependency.clone());
-        self.units.get_mut(dependency).unwrap().dependents.push(dependent.clone());
-    }
 }
 
-impl Project {
+impl Project<Units<Source>> {
     pub fn has_cycle(&self) -> bool {
-        #[derive(PartialEq)]
-        enum State { Visiting, Visited }
-
-        fn traversal<'p>(project: &'p Project, visited: &mut HashMap<&'p ModuleId, State>, id: &'p ModuleId) -> bool {
-            use std::collections::hash_map::Entry::{Occupied, Vacant};
-            match visited.entry(id) {
-                Vacant(entry) => entry.insert(State::Visiting),
-                Occupied(entry) => return *entry.get() == State::Visiting,
-            };
-
-            let unit = &project.units[id];
-
-            for dep in &unit.dependencies {
-                if traversal(project, visited, dep) { return true }
-            }
-            
-            *visited.get_mut(id).unwrap() = State::Visited;
-            false
-        }
-
-        traversal(self, &mut HashMap::new(), &self.config.root_module())
+        self.state.has_cycle(&self.config.root_module())
     }
 
-    pub fn init_build_folder(&mut self) {
-        let mut build_root = self.config.root.clone();
-        build_root.push(BUILD_FOLDER);
+    pub fn preprocess_units(self) -> Result<Project<Units<Generated>>, (io::Error,)> {
+        let mut generated_units = Units::<Generated>(Default::default());
 
-        fs::create_dir_all(build_root).unwrap();
-    }
+        for (id, unit) in self.state.0 {
+            match unit.kind {
+                Source::Module { impl_, intf_ } => {
+                    let generated_impl= self.config.source_file(&id, "ml");
+                    self.config.copy_file_and_prepend_line_directive(&impl_, &generated_impl).union()?;
+                    let impl_ = (impl_, generated_impl);
 
-    pub fn preprocess_units(&mut self) {
-        for (id, unit) in &mut self.units {
-            use CompilationUnitKind::*;
-            match &mut unit.kind {
-                ModuleGlue { submodules, glue_file } => {
-                    debug_assert!(glue_file.is_none());
-                    let glue_path = self.config.source_file(id, "ml-glue");
+                    let intf_ = intf_.map(|intf_| {
+                        let generated_intf = self.config.source_file(&id, "mli");
+                        self.config.copy_file_and_prepend_line_directive(&intf_, &generated_intf)?;
+                        Ok((intf_, generated_intf))
+                    }).transpose().union()?;
+
+                    generated_units.0.insert(
+                        id,
+                        Unit {
+                            kind: Generated::Module { impl_, intf_ },
+                            dependencies: unit.dependencies
+                        }
+                    );
+                },
+                Source::Glue { submodules } => {
+                    let generated = self.config.source_file(&id, "ml-glue");
 
                     let glue = submodules
                         .iter()
                         .map(|sub| format!("module {} = {}\n", sub.name(), sub.mangled()))
                         .collect::<Vec<_>>().concat();
                     
-                    utils::write_to_file(&glue_path, &glue).unwrap();
-                    *glue_file = Some(glue_path);
-                },
-                OcamlImpl { impl_source, impl_copied } => {
-                    debug_assert!(impl_copied.is_none());
-                    let impl_path = self.config.source_file(id, "ml");
-                    
-                    self.config.copy_file_and_prepend_line(impl_source, &impl_path).unwrap();
-                    *impl_copied = Some(impl_path);
-                },
-                OcamlImplAndIntf { impl_source, impl_copied, intf_source, intf_copied } => {
-                    debug_assert!(impl_copied.is_none());
-                    debug_assert!(intf_copied.is_none());
-                    let impl_path = self.config.source_file(id, "ml");
-                    let intf_path = self.config.source_file(id, "mli");
-                    
-                    self.config.copy_file_and_prepend_line(impl_source, &impl_path).unwrap();
-                    self.config.copy_file_and_prepend_line(intf_source, &intf_path).unwrap();
-                    *impl_copied = Some(impl_path);
-                    *intf_copied = Some(intf_path);
-                },
-                OCamlMain { impl_source, impl_copied, intf_copied } => {
-                    debug_assert!(impl_copied.is_none());
-                    debug_assert!(intf_copied.is_none());
+                    utils::write_to_file(&generated, &glue).union()?;
 
-                    let impl_path = self.config.source_file(id, "ml");
-                    let intf_path = self.config.source_file(id, "mli");
+                    generated_units.0.insert(
+                        id,
+                        Unit {
+                            kind: Generated::Glue { submodules, generated },
+                            dependencies: unit.dependencies
+                        }
+                    );
+                },
+                Source::Main { impl_ } => {
+                    let generated_impl = self.config.source_file(&id, "ml");
+                    let generated_intf = self.config.source_file(&id, "mli");
 
-                    self.config.copy_file_and_prepend_line(impl_source, &impl_path).unwrap();
-                    utils::write_to_file(&intf_path, "").unwrap();
+                    self.config.copy_file_and_prepend_line_directive(&impl_, &generated_impl).union()?;
+                    utils::write_to_file(&generated_intf, "").union()?;
 
-                    *impl_copied = Some(impl_path);
-                    *intf_copied = Some(intf_path);
+                    let impl_ = (impl_, generated_impl);
+                    let intf_ = generated_intf;
+
+                    generated_units.0.insert(
+                        id,
+                        Unit {
+                            kind: Generated::Main { impl_, intf_ },
+                            dependencies: unit.dependencies
+                        }
+                    );
                 },
             }
         }
-    }
 
+        Ok(Project { config: self.config, state: generated_units })
+    }
+}
+
+impl Project<Units<Generated>> {
     fn precompile_glues(&mut self, commands: &mut Vec<(Command, PathBuf)>) {
-        for (id, unit) in &mut self.units {
-            let CompilationUnitKind::ModuleGlue { submodules: _, glue_file } = &unit.kind
+        for (id, unit) in &mut self.state.0 {
+            let Generated::Glue { submodules: _, generated } = &unit.kind
                 else { continue; };
 
-            let glue_file = glue_file.as_ref().unwrap();
             let output = self.config.object_file(id, "cmo");
 
             let mut cmd = Command::new("ocamlc");
@@ -296,7 +205,7 @@ impl Project {
                 .arg("-o")
                 .arg(&output)
                 .arg("-impl")
-                .arg(glue_file);
+                .arg(generated);
             commands.push((cmd, output));
         }
     }
@@ -307,36 +216,35 @@ impl Project {
         }
         visited.insert(id);
         
-        let unit = &self.units[id];
+        let unit = &self.state.0[id];
 
-        use CompilationUnitKind::*;
         match &unit.kind {
-            ModuleGlue { submodules, glue_file: _ } => {
+            Generated::Module { impl_: (_, impl_), intf_ } => {
+                for dep in &unit.dependencies { self.compile_unit(dep, visited, commands); }
+
+                let has_intf = intf_.is_some();
+
+                intf_.as_ref().map(|(_, intf_)| {
+                    let intf_output = self.config.object_file(id, "cmi");
+                    commands.push((self.generate_build_file_command(&intf_output, id, &intf_, true, has_intf), intf_output));
+                });
+
+                let impl_output = self.config.object_file(id, "cmo");
+                commands.push((self.generate_build_file_command(&impl_output, id, &impl_, false, has_intf), impl_output));
+            },
+            Generated::Glue { submodules, generated: _ } => {
                 for sub in submodules {
                     self.compile_unit(sub, visited, commands);
                 }
             },
-            OcamlImpl { impl_source: _, impl_copied } => {
-                for dep in &unit.dependencies { self.compile_unit(dep, visited, commands); }
-
-                let output = self.config.object_file(id, "cmo");
-                commands.push((self.generate_build_file_command(&output, id, impl_copied.as_ref().unwrap(), false, false), output));
-            },
-            OcamlImplAndIntf { impl_source: _, impl_copied, intf_source: _, intf_copied } => {
+            Generated::Main { impl_: (_, impl_), intf_ } => {
                 for dep in &unit.dependencies { self.compile_unit(dep, visited, commands); }
 
                 let intf_output = self.config.object_file(id, "cmi");
-                let impl_output = self.config.object_file(id, "cmo");
-                commands.push((self.generate_build_file_command(&intf_output, id, intf_copied.as_ref().unwrap(), true, true), intf_output));
-                commands.push((self.generate_build_file_command(&impl_output, id, impl_copied.as_ref().unwrap(), false, true), impl_output));
-            },
-            OCamlMain { impl_source: _, impl_copied, intf_copied } => {
-                for dep in &unit.dependencies { self.compile_unit(dep, visited, commands); }
+                commands.push((self.generate_build_file_command(&intf_output, id, &intf_, true, true), intf_output));
 
-                let intf_output = self.config.object_file(id, "cmi");
                 let impl_output = self.config.object_file(id, "cmo");
-                commands.push((self.generate_build_file_command(&intf_output, id, intf_copied.as_ref().unwrap(), true, true), intf_output));
-                commands.push((self.generate_build_file_command(&impl_output, id, impl_copied.as_ref().unwrap(), false, true), impl_output));
+                commands.push((self.generate_build_file_command(&impl_output, id, &impl_, false, true), impl_output));
             }
         }
     }
@@ -373,9 +281,8 @@ impl Project {
 
         let mut visited = HashSet::new();
         let mut main_unit = None;
-        use CompilationUnitKind::*;
-        for (id, unit) in &self.units {
-            if let OCamlMain{..} = unit.kind {
+        for (id, unit) in &self.state.0 {
+            if let Generated::Main{..} = unit.kind {
                 main_unit = Some(id);
                 continue;
             }
@@ -416,179 +323,5 @@ impl Project {
         }
 
         commands
-    }
-}
-
-#[derive(Debug)]
-pub struct ProjectConfig {
-    pub name: String,
-    pub root: PathBuf,
-}
-
-impl ProjectConfig {
-    pub fn root_module(&self) -> ModuleId {
-        ModuleId::root(&self.name)
-    }
-
-    fn source_file(&self, module_id: &ModuleId, ext: &str) -> PathBuf {
-        let mut path= self.source_root();
-        path.push(module_id.mangled());
-        path.set_extension(ext);
-
-        path
-    }
-
-    fn object_file(&self, module_id: &ModuleId, ext: &str) -> PathBuf {
-        let mut path= self.object_root();
-        path.push(module_id.mangled());
-        path.set_extension(ext);
-
-        path
-    }
-
-    fn source_root(&self) -> PathBuf {
-        let mut path = self.root.clone();
-        path.push(BUILD_FOLDER);
-        path.push(self.name.clone());
-        path.push(SOURCE_FOLDER);
-
-        path
-    } 
-
-    fn object_root(&self) -> PathBuf {
-        let mut path = self.root.clone();
-        path.push(BUILD_FOLDER);
-        path.push(self.name.clone());
-        path.push(OBJECT_FOLDER);
-
-        path
-    }
-
-    fn copy_file_and_prepend_line(&self, from: &Path, to: &Path) -> io::Result<()> {
-        let mut from_file = File::open(from)?;
-        utils::ensure_parent_exists(to)?;
-        let mut to_file = File::create(to)?;
-
-        
-        let virtual_path = from.strip_prefix(self.root.clone()).unwrap();
-        let directive = format!("# 0 \"{}\"\n", virtual_path.display());
-
-        to_file.write_all(directive.as_bytes())?;
-        io::copy(&mut from_file, &mut to_file)?;
-
-        Ok(())
-    }
-}
-
-#[derive(Debug)]
-pub struct SourceFile {
-    pub impl_file: Option<PathBuf>,
-    pub intf_file: Option<PathBuf>,
-}
-
-impl SourceFile {
-    fn empty() -> Self {
-        SourceFile { impl_file: None, intf_file: None }
-    }
-
-    fn merge(&mut self, file: PathBuf, extension: &str) {
-        match extension {
-            "ml" =>
-                if self.impl_file.is_none() {
-                    self.impl_file = Some(file);
-                } else {
-                    unreachable!("implementation file `{}` passed twice!", file.display());
-                },
-            "mli" =>
-                if self.intf_file.is_none() {
-                    self.intf_file = Some(file);
-                } else {
-                    unreachable!("interface file {} passed twice!", file.display());
-                },
-            other => unreachable!("VALID_EXTENSIONS is out of sync: unknown extension `{other}`")
-        }
-    }
-}
-
-fn parse_manifest(manifest_source: &str) -> String {
-    let table = manifest_source.parse::<Table>().unwrap();
-
-    let name = table["package"].as_table().unwrap()["name"].as_str().unwrap();
-    name.to_string()
-}
-
-#[derive(Debug)]
-pub enum CompilationUnitKind {
-    ModuleGlue {
-        submodules: Vec<ModuleId>,
-        glue_file: Option<PathBuf>,
-    },
-    OcamlImpl {
-        impl_source: PathBuf,
-        impl_copied: Option<PathBuf>,
-    },
-    OcamlImplAndIntf {
-        impl_source: PathBuf,
-        impl_copied: Option<PathBuf>,
-
-        intf_source: PathBuf,
-        intf_copied: Option<PathBuf>,
-    },
-    OCamlMain {
-        impl_source: PathBuf,
-        impl_copied: Option<PathBuf>,
-        intf_copied: Option<PathBuf>,
-    }
-}
-
-#[derive(Debug)]
-pub struct CompilationUnit {
-    pub kind: CompilationUnitKind,
-    pub dependencies: Vec<ModuleId>,
-    pub dependents: Vec<ModuleId>,
-}
-
-impl CompilationUnit {
-    fn new_glue() -> Self {
-        CompilationUnit {
-            kind: CompilationUnitKind::ModuleGlue {
-                submodules: Vec::new(),
-                glue_file: None,
-            },
-            dependencies: Vec::new(),
-            dependents: Vec::new()
-        }
-    }
-
-    fn new_impl(impl_source: PathBuf) -> Self {
-        CompilationUnit {
-            kind: CompilationUnitKind::OcamlImpl {
-                impl_source,
-                impl_copied: None,
-            },
-            dependencies: Vec::new(),
-            dependents: Vec::new()
-        }
-    }
-
-    fn new_impl_and_intf(impl_source: PathBuf, intf_source: PathBuf) -> Self {
-        CompilationUnit {
-            kind: CompilationUnitKind::OcamlImplAndIntf {
-                impl_source,
-                impl_copied: None,
-                intf_source,
-                intf_copied: None,
-            },
-            dependencies: Vec::new(),
-            dependents: Vec::new()
-        }
-    }
-
-    fn new_main(impl_source: PathBuf) -> Self {
-        CompilationUnit {
-            kind: CompilationUnitKind::OCamlMain { impl_source, impl_copied: None, intf_copied: None },
-            dependencies: Vec::new(),
-            dependents: Vec::new(),
-        }
     }
 }

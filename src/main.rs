@@ -1,77 +1,35 @@
-use std::collections::HashSet;
 use std::{env, fs};
+use eros::{IntoAnyUnion, Result, bail};
 
-use crate::module_id::ModuleId;
-use crate::project::Project;
+use crate::{config::ProjectConfig, project::Project};
 
+mod config;
 mod module_id;
 mod opam_file;
 mod project;
+mod state;
 mod utils;
 
-#[expect(unused)]
-fn dependency_graph(project: &Project) {
-    for (id, unit) in &project.units {
-        println!("{id}");
-
-        //match &unit.kind {
-        //    CUnitKind::ModuleGlue { submodules } => {
-        //        println!("  glue: {}", submodules.iter().map(|x| x.join(".")).collect::<Vec<String>>().join(", "))
-        //    },
-        //    CUnitKind::OcamlImpl => println!("  ml"),
-        //    CUnitKind::OcamlImplAndIntf { intf_file } =>
-        //        println!("  ml, mli: {}", intf_file.display()),
-        //}
-
-        println!("  dependencies: {}", unit.dependencies.iter().map(ToString::to_string).collect::<Vec<String>>().join(", "));
-        println!("  dependents: {}", unit.dependents.iter().map(ToString::to_string).collect::<Vec<String>>().join(", "));
-    }
-}
-
-#[allow(dead_code)]
-fn build_order<'p>(project: &'p Project, visited: &mut HashSet<&'p ModuleId>, id: &'p ModuleId) {
-    if visited.contains(id) {
-        return;
-    }
-
-    visited.insert(id);
-
-    let unit = &project.units[id];
-
-    for dep in &unit.dependencies {
-        build_order(project, visited, dep);
-    }
-
-    println!("{id}");
-
-    //match &unit.kind {
-    //    CUnitKind::ModuleGlue { submodules } => {
-    //    },
-    //    CUnitKind::OcamlImpl => todo!(),
-    //    CUnitKind::OcamlImplAndIntf { intf_file } => todo!(),
-    //}
-}
-
-fn main() {
+fn main() -> Result<()> {
     let mut args = env::args();
     let program = args.next().unwrap();
     let Some(project_root) = args.next()
-        else { eprintln!("Usage: {program} <project directory>"); return; };
+        else { eprintln!("Usage: {program} <project directory>"); return Ok(()); };
 
-    let project_root = fs::canonicalize(&project_root).unwrap();
+    let project_root = fs::canonicalize(&project_root).any_union()?;
 
-    let mut project = Project::new(project_root);
+    let config = ProjectConfig::from_root(project_root).any_union()?;
 
-    project.walk_sources();
-    project.build_glue();
-    project.build_dep_with_ocamldep();
+    let project = Project::from_config(config);
+    let project =  project.walk_sources().any_union()?;
+    let project = project.compute_dependencies();
 
     if project.has_cycle() {
         panic!("dependency cycle detected");
     }
 
-    project.init_build_folder();    
-    project.preprocess_units();
+    project.config.init_build_folder();
+    let mut project = project.preprocess_units().any_union()?;
     let mut cmds = project.compile_units();
 
     //for (_, out) in &cmds {
@@ -84,7 +42,7 @@ fn main() {
 
         if !status.success() {
             ok = false;
-            //println!("{}\n  {}", c.get_program().display(), c.get_args().map(|x| x.display().to_string()).collect::<Vec<String>>().join("\n  "));
+            println!("{}\n  {}", c.get_program().display(), c.get_args().map(|x| x.display().to_string()).collect::<Vec<String>>().join("\n  "));
             break;
         }
     }
@@ -93,8 +51,10 @@ fn main() {
         let full_path_binary = cmds.last().unwrap().1.clone();
         let binary = full_path_binary.strip_prefix(project.config.root).unwrap();
         println!("Built `{}` successfully to {}!", project.config.name, binary.display());
+
+        Ok(())
+    } else {
+        bail!("a command failed")
     }
 
-    //dependency_graph(&project);
-    //build_order(&project, &mut HashSet::new(), &project.config.root_module());
 }
