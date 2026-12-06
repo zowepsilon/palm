@@ -7,15 +7,15 @@
 - the official repo and rocq-released are essentially the only repo you'll ever use
 
 # TODO
+- [ ] parse correctly opam files, not supporting the files/ subdirectory should be ok for now as no package inside the official repo uses it
 
 # Roadmap
 - [x] find how to build ocaml modules, link with external librairies, etc.
 - [x] automatic glue code generation for submodules, instead of Foo__bar
-- [ ] incremental compilation while keeping warnings
 - [ ] cargo-like cli/configuration
-- [ ] parse correctly opam files, not supporting the files/ subdirectory should be ok for now as no package inside the official repo uses it
+- [ ] incremental compilation while keeping warnings
 - [ ] integration with opam package repositories
+- [ ] do not depend on any external ocaml toolchain
 - [ ] seemless interface with opam/automatic generation of opam files for publishing
-- [ ] unified notion of package for package management and build system
 - [ ] ocamllex/menhir support
-- [ ] rocq support?? (see https://dune.readthedocs.io/en/stable/rocq.html)
+- [ ] ppxlib support

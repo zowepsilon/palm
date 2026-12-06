@@ -1,14 +1,50 @@
 use std::process::Command;
 
-use crate::{actions::{Action, ActionError, CommandFailed, Toolchain}, config::ProjectConfig, utils};
+use crate::{actions::{Action, ActionError, Toolchain}, config::ProjectConfig, utils};
 
 use eros::{IntoUnion, Result};
 
-#[derive(Default)]
-pub(crate) struct ByteCode;
+/// The OCaml compiler to run, and the extensions of the files it produces.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Runner {
+    program: &'static str,
+    object_ext: &'static str,
+    lib_ext: &'static str,
+    exe_ext: &'static str,
+}
 
-impl Toolchain for ByteCode {
+impl Runner {
+    pub const BYTECODE: Runner = Runner {
+        program: "ocamlc",
+        object_ext: "cmo",
+        lib_ext: "cma",
+        exe_ext: "bc",
+    };
+
+    // NOTE: `ocamlopt` also writes a `.o` next to each `.cmx`, and a `.a` next to the `.cmxa`.
+    pub const NATIVE: Runner = Runner {
+        program: "ocamlopt",
+        object_ext: "cmx",
+        lib_ext: "cmxa",
+        exe_ext: "exe",
+    };
+}
+
+#[derive(Debug)]
+pub(crate) struct Ocaml {
+    runner: Runner,
+}
+
+impl Ocaml {
+    pub fn new(runner: Runner) -> Self {
+        Ocaml { runner }
+    }
+}
+
+impl Toolchain for Ocaml {
     fn run_action(&mut self, config: &ProjectConfig, action: Action) -> Result<(), ActionError> {
+        let runner = self.runner;
+
         match action {
             Action::CopyOcaml { module, source, kind } => {
                 let output   = config.source_file(&module, kind.ext());
@@ -21,7 +57,7 @@ impl Toolchain for ByteCode {
                     .iter()
                     .map(|sub| format!("module {} = {}\n", sub.name(), sub.mangled()))
                     .collect::<Vec<_>>().concat();
-                
+
                 utils::write_to_file(&output, &glue).union()?;
             },
             Action::GenerateEmptyIntf { module } => {
@@ -30,9 +66,9 @@ impl Toolchain for ByteCode {
             },
             Action::CompileGlue { module } => {
                 let input = config.source_file(&module, "ml-glue");
-                let output = config.object_file(&module, "cmo");
+                let output = config.object_file(&module, runner.object_ext);
 
-                let mut cmd = Command::new("ocamlc");
+                let mut cmd = Command::new(runner.program);
                 cmd
                     .arg("-nopervasives")
                     .arg("-nostdlib")
@@ -46,13 +82,13 @@ impl Toolchain for ByteCode {
                     .arg("-impl")
                     .arg(input);
 
-                execute_command(cmd)?;
+                utils::execute_command(cmd)?;
             },
             Action::CompileIntf { module } => {
                 let input = config.source_file(&module, "mli");
                 let output = config.object_file(&module, "cmi");
 
-                let mut cmd = Command::new("ocamlc");
+                let mut cmd = Command::new(runner.program);
                 cmd
                     .arg("-no-alias-deps")
                     .arg("-opaque")
@@ -65,13 +101,13 @@ impl Toolchain for ByteCode {
                     .arg("-intf")
                     .arg(input);
 
-                execute_command(cmd)?;
+                utils::execute_command(cmd)?;
             },
             Action::CompileImpl { module, has_intf } => {
                 let input = config.source_file(&module, "ml");
-                let output = config.object_file(&module, "cmo");
+                let output = config.object_file(&module, runner.object_ext);
 
-                let mut cmd = Command::new("ocamlc");
+                let mut cmd = Command::new(runner.program);
                 cmd
                     .arg("-no-alias-deps")
                     .arg("-opaque")
@@ -89,45 +125,35 @@ impl Toolchain for ByteCode {
                     .arg("-impl")
                     .arg(input);
 
-                execute_command(cmd)?;
+                utils::execute_command(cmd)?;
             },
             Action::BuildLib { module, objects } => {
-                let output = config.object_file(&module, "cma");
-                let mut cmd = Command::new("ocamlc");
+                let output = config.object_file(&module, runner.lib_ext);
+                let mut cmd = Command::new(runner.program);
                 cmd
                     .arg("-a")
                     .arg("-o")
                     .arg(&output)
-                    .args(objects.iter().map(|id| config.object_file(id, "cmo")));
+                    .args(objects.iter().map(|id| config.object_file(id, runner.object_ext)));
 
-                execute_command(cmd)?;
+                utils::execute_command(cmd)?;
             },
             Action::LinkExe { main, lib } => {
-                let main_object = config.object_file(&main, "cmo");
-                let lib_object = config.object_file(&lib, "cma");
-                let output = config.executable_file("bc");
+                let main_object = config.object_file(&main, runner.object_ext);
+                let lib_object = config.object_file(&lib, runner.lib_ext);
+                let output = config.executable_file(runner.exe_ext);
 
-                let mut cmd = Command::new("ocamlc");
+                let mut cmd = Command::new(runner.program);
                 cmd
                     .arg("-o")
                     .arg(&output)
                     .arg(&lib_object)
                     .arg(&main_object);
 
-                execute_command(cmd)?;
+                utils::execute_command(cmd)?;
             },
         }
 
         Ok(())
     }
-}
-
-fn execute_command(mut cmd: Command) -> Result<(), ActionError> {
-    let status = cmd.status().union()?;
-
-    if !status.success() {
-        return Err(CommandFailed(cmd, status)).union()
-    }
-
-    Ok(())
 }

@@ -1,5 +1,9 @@
 use std::{collections::BTreeSet, fs, io, iter, path::Path, process::Command};
 
+use eros::IntoUnion;
+
+use crate::actions::{ActionError, CommandFailed};
+
 /// Mimics the behavior of the OCaml compiler
 /// for uppercasing UTF-8 characters.
 /// 
@@ -85,8 +89,12 @@ pub fn write_to_file(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> io::
     fs::write(path, contents)
 }
 
-#[expect(dead_code)]
-pub fn copy_file(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<u64> {
-    ensure_parent_exists(&to)?;
-    fs::copy(from, to)
+pub fn execute_command(mut cmd: Command) -> eros::Result<(), ActionError> {
+    let status = cmd.status().union()?;
+
+    if !status.success() {
+        return Err(CommandFailed(cmd, status)).union()
+    }
+
+    Ok(())
 }

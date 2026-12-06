@@ -30,7 +30,7 @@ fn main() -> Result<()> {
         panic!("dependency cycle detected");
     }
 
-    if let Err(e) = project.build::<toolchain::ByteCode>() {
+    if let Err(e) = project.build(toolchain::Ocaml::new(toolchain::Runner::NATIVE)) {
         match e.narrow::<CommandFailed, _>() {
             Ok(_) => (),
             Err(e) => Err(e)?,

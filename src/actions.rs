@@ -11,7 +11,7 @@ pub struct CommandFailed(pub Command, pub ExitStatus);
 
 pub type ActionError = (io::Error, CommandFailed);
 
-pub trait Toolchain: Default {
+pub trait Toolchain {
     fn run_action(&mut self, config: &ProjectConfig, action: Action) -> Result<(), ActionError>;
 }
 
@@ -165,11 +165,10 @@ impl Project<Units> {
         }
     }
 
-    pub fn build<T: Toolchain>(&self) -> Result<(), ActionError> {
+    pub fn build(&self, mut toolchain: impl Toolchain) -> Result<(), ActionError> {
         let actions = self.actions();
         self.config.init_build_folder().union()?;
 
-        let mut toolchain = T::default();
         for a in actions {
             toolchain.run_action(&self.config, a)?;
         }
