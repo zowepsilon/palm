@@ -2,11 +2,13 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use eros::{Result, IntoUnion};
+use eros::{IntoUnion, ReshapeUnion, Result};
 use thiserror::Error;
 use toml::Table;
 
+use crate::actions::{CommandFailed, Toolchain};
 use crate::module_id::ModuleId;
+use crate::project::Project;
 use crate::utils;
 
 const MANIFEST: &str = "palm.toml";
@@ -72,9 +74,15 @@ impl ProjectConfig {
         path
     }
 
-    fn source_root(&self) -> PathBuf {
+    pub fn state_root(&self) -> PathBuf {
         let mut path = self.root.clone();
         path.push(BUILD_FOLDER);
+
+        path
+    }
+
+    fn source_root(&self) -> PathBuf {
+        let mut path = self.state_root();
         path.push(self.name.clone());
         path.push(SOURCE_FOLDER);
 
@@ -82,8 +90,7 @@ impl ProjectConfig {
     }
 
     pub fn object_root(&self) -> PathBuf {
-        let mut path = self.root.clone();
-        path.push(BUILD_FOLDER);
+        let mut path = self.state_root();
         path.push(self.name.clone());
         path.push(OBJECT_FOLDER);
 
@@ -112,5 +119,23 @@ impl ProjectConfig {
         fs::create_dir_all(self.object_root())?;
 
         Ok(())
+    }
+
+    pub fn clean(&self) -> io::Result<()> {
+        fs::remove_dir_all(self.state_root())
+    }
+
+    pub fn build(self, toolchain: impl Toolchain) -> Result<Self, (walkdir::Error, io::Error, CommandFailed)> {
+        let project = Project::from_config(self);
+        let project =  project.walk_sources().widen()?;
+        let project = project.compute_dependencies();
+
+        if project.has_cycle() {
+            panic!("dependency cycle detected");
+        }
+
+        project.build(toolchain).widen()?;
+
+        Ok(project.config)
     }
 }

@@ -10,7 +10,7 @@ pub(crate) struct Runner {
     program: &'static str,
     object_ext: &'static str,
     lib_ext: &'static str,
-    exe_ext: &'static str,
+    pub exe_ext: &'static str,
 }
 
 impl Runner {
