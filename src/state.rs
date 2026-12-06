@@ -7,7 +7,7 @@ const VALID_EXTENSIONS: [&str; 2] = ["ml", "mli"];
 
 pub struct DummyState;
 pub struct SourceFiles(pub BTreeMap<ModuleId, SourceFile>);
-pub struct Units<Kind>(pub BTreeMap<ModuleId, Unit<Kind>>);
+pub struct Units(pub BTreeMap<ModuleId, Unit>);
 
 impl SourceFiles {
     pub fn add(&mut self, source_root: &Path, root_id: ModuleId, entry: walkdir::DirEntry) {
@@ -39,7 +39,7 @@ impl SourceFiles {
     }
 }
 
-impl Units<Source> {
+impl Units {
     pub fn register_dependency(&mut self, dependent: &ModuleId, dependency: &ModuleId) {
         self.0.get_mut(dependent).unwrap().dependencies.push(dependency.clone());
     }
@@ -50,12 +50,12 @@ impl Units<Source> {
             else { return; };
 
         if !self.0.contains_key(&parent) {
-            self.0.insert(parent.clone(), Unit::<Source>::new_glue());
+            self.0.insert(parent.clone(), Unit::new_glue());
             self.register(parent.clone());
         }
 
         match &mut self.0.get_mut(&parent).unwrap().kind {
-            Source::Glue { submodules , ..} => {
+            UnitKind::Glue { submodules , ..} => {
                 submodules.push(id.clone());
             },
             _ => todo!("merge generated submodules and user-provided submodules")
@@ -66,12 +66,12 @@ impl Units<Source> {
 
 }
 
-impl<Kind> Units<Kind> {
+impl Units {
     pub fn has_cycle(&self, from: &ModuleId) -> bool {
         #[derive(PartialEq)]
         enum State { Visiting, Visited }
 
-        fn traversal<'u, Kind>(units: &'u Units<Kind>, visited: &mut HashMap<&'u ModuleId, State>, id: &'u ModuleId) -> bool {
+        fn traversal<'u>(units: &'u Units, visited: &mut HashMap<&'u ModuleId, State>, id: &'u ModuleId) -> bool {
             use std::collections::hash_map::Entry::{Occupied, Vacant};
             match visited.entry(id) {
                 Vacant(entry) => entry.insert(State::Visiting),
@@ -122,7 +122,8 @@ impl SourceFile {
     }
 }
 
-pub enum Source {
+#[derive(Debug)]
+pub enum UnitKind {
     Module {
         impl_: PathBuf,
         intf_: Option<PathBuf>,
@@ -135,45 +136,30 @@ pub enum Source {
     }
 }
 
-pub enum Generated {
-    Glue {
-        submodules: Vec<ModuleId>,
-        generated: PathBuf,
-    },
-    Module {
-        impl_: (PathBuf, PathBuf),
-        intf_: Option<(PathBuf, PathBuf)>,
-    },
-    Main {
-        impl_: (PathBuf, PathBuf),
-        intf_: PathBuf,
-    }
-}
-
 #[derive(Debug)]
-pub struct Unit<Kind> {
-    pub kind: Kind,
+pub struct Unit {
+    pub kind: UnitKind,
     pub dependencies: Vec<ModuleId>,
 }
 
-impl Unit<Source> {
+impl Unit {
     pub fn new_glue() -> Self {
         Unit {
-            kind: Source::Glue { submodules: Vec::new() },
+            kind: UnitKind::Glue { submodules: Vec::new() },
             dependencies: Vec::new(),
         }
     }
 
     pub fn new_module(impl_: PathBuf, intf_: Option<PathBuf>) -> Self {
         Unit {
-            kind: Source::Module { impl_, intf_ },
+            kind: UnitKind::Module { impl_, intf_ },
             dependencies: Vec::new(),
         }
     }
 
     pub fn new_main(impl_: PathBuf) -> Self {
         Unit {
-            kind: Source::Main { impl_ },
+            kind: UnitKind::Main { impl_ },
             dependencies: Vec::new(),
         }
     }

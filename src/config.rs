@@ -96,7 +96,6 @@ impl ProjectConfig {
         Ok(())
     }
 
-
     pub fn init_build_folder(&self) {
         let mut build_root = self.root.clone();
         build_root.push(BUILD_FOLDER);

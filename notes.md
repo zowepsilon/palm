@@ -5,9 +5,11 @@
 - `Reqwest::blocking::Client::head -> RequestBuilder::header(reqwest::header::ETAG, ...)`
 - https://opam.ocaml.org/index.tar.gz
 - the official repo and rocq-released are essentially the only repo you'll ever use
-- fully local build
 
 # TODO
+- refactor command gen
+
+# Roadmap
 - [x] find how to build ocaml modules, link with external librairies, etc.
 - [x] automatic glue code generation for submodules, instead of Foo__bar
 - [ ] incremental compilation while keeping warnings

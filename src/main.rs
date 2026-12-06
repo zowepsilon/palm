@@ -3,6 +3,7 @@ use eros::{IntoAnyUnion, Result, bail};
 
 use crate::{config::ProjectConfig, project::Project};
 
+mod actions;
 mod config;
 mod module_id;
 mod opam_file;
@@ -28,33 +29,15 @@ fn main() -> Result<()> {
         panic!("dependency cycle detected");
     }
 
+    let actions = project.actions();
     project.config.init_build_folder();
-    let mut project = project.preprocess_units().any_union()?;
-    let mut cmds = project.compile_units();
-
     //for (_, out) in &cmds {
     //    println!("{}", out.display());
     //}
 
-    let mut ok = true;
-    for (c, _) in &mut cmds {
-        let status = c.status().unwrap();
-
-        if !status.success() {
-            ok = false;
-            println!("{}\n  {}", c.get_program().display(), c.get_args().map(|x| x.display().to_string()).collect::<Vec<String>>().join("\n  "));
-            break;
-        }
+    for a in actions {
+        println!("{a:?}");
     }
 
-    if ok {
-        let full_path_binary = cmds.last().unwrap().1.clone();
-        let binary = full_path_binary.strip_prefix(project.config.root).unwrap();
-        println!("Built `{}` successfully to {}!", project.config.name, binary.display());
-
-        Ok(())
-    } else {
-        bail!("a command failed")
-    }
-
+    Ok(())
 }
