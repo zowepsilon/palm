@@ -23,7 +23,7 @@ palm help # print usage
 
 Project structure (a template can be found in [examples/new](examples/new)):
 ```
-├── palm.toml <--- your project config
+├── palm.toml <--- project config
 └── src
     ├── adder.ml
     └── main.ml <--- program entrypoint
