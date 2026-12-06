@@ -1,0 +1,1 @@
+let mul_two x = x * 2

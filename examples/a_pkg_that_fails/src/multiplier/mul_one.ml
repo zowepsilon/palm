@@ -1,0 +1,1 @@
+let mul_one x = (x * 1) *. 2

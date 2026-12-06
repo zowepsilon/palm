@@ -1,9 +1,10 @@
 use std::{env, fs};
-use eros::{IntoAnyUnion, Result, bail};
+use eros::{IntoAnyUnion, Result};
 
-use crate::{config::ProjectConfig, project::Project};
+use crate::{actions::CommandFailed, config::ProjectConfig, project::Project};
 
 mod actions;
+mod toolchain;
 mod config;
 mod module_id;
 mod opam_file;
@@ -29,14 +30,11 @@ fn main() -> Result<()> {
         panic!("dependency cycle detected");
     }
 
-    let actions = project.actions();
-    project.config.init_build_folder();
-    //for (_, out) in &cmds {
-    //    println!("{}", out.display());
-    //}
-
-    for a in actions {
-        println!("{a:?}");
+    if let Err(e) = project.build::<toolchain::ByteCode>() {
+        match e.narrow::<CommandFailed, _>() {
+            Ok(_) => (),
+            Err(e) => Err(e)?,
+        }
     }
 
     Ok(())

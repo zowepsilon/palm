@@ -64,6 +64,14 @@ impl ProjectConfig {
         path
     }
 
+    pub fn executable_file(&self, ext: &str) -> PathBuf {
+        let mut path = self.object_root();
+        path.push(&self.name);
+        path.set_extension(ext);
+
+        path
+    }
+
     fn source_root(&self) -> PathBuf {
         let mut path = self.root.clone();
         path.push(BUILD_FOLDER);
@@ -96,10 +104,13 @@ impl ProjectConfig {
         Ok(())
     }
 
-    pub fn init_build_folder(&self) {
+    pub fn init_build_folder(&self) -> io::Result<()> {
         let mut build_root = self.root.clone();
         build_root.push(BUILD_FOLDER);
+        fs::create_dir_all(build_root)?;
+        fs::create_dir_all(self.source_root())?;
+        fs::create_dir_all(self.object_root())?;
 
-        fs::create_dir_all(build_root).unwrap();
+        Ok(())
     }
 }

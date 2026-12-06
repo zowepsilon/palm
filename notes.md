@@ -7,7 +7,6 @@
 - the official repo and rocq-released are essentially the only repo you'll ever use
 
 # TODO
-- refactor command gen
 
 # Roadmap
 - [x] find how to build ocaml modules, link with external librairies, etc.

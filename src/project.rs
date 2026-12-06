@@ -26,9 +26,6 @@ impl Project<DummyState> {
             .collect::<std::result::Result<_, _>>()
             .union()?;
 
-        // to remain deterministic
-        //walked.sort_by_cached_key(|entry1| entry1.path().to_owned());
-
         let mut sources = SourceFiles(Default::default());
         
         for entry in walked {
@@ -112,4 +109,5 @@ impl Project<Units> {
     pub fn has_cycle(&self) -> bool {
         self.state.has_cycle(&self.config.root_module())
     }
+
 }

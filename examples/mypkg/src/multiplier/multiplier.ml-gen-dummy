@@ -1,2 +1,0 @@
-module Mul_one = Mypkg__Multiplier_Mul_one
-module Mul_two = Mypkg__Multiplier_Mul_two
