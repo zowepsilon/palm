@@ -15,8 +15,8 @@ mod utils;
 
 #[derive(Parser)]
 struct Cli {
-    #[arg(long, default_value = ".")]
-    root: PathBuf,
+    #[arg(long)]
+    root: Option<PathBuf>,
 
     #[command(subcommand)]
     command: Option<Commands>,
@@ -24,16 +24,23 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Delete the .palm state directory
     Clean,
+    /// Build your project
     Build {
+        /// Use native-code compilation
         #[arg(short, long)]
         release: bool,
+        /// Delete the .palm state directory first
         #[arg(long)]
         clean: bool,
     },
+    /// Build and run your project
     Run {
+        /// Use native-code compilation
         #[arg(short, long)]
         release: bool,
+        /// Delete the .palm state directory first
         #[arg(long)]
         clean: bool,
     }
@@ -41,9 +48,18 @@ enum Commands {
 
 fn main() -> Result<()> {
     let args = Cli::parse();
-    let project_root = fs::canonicalize(&args.root).any_union()?;
 
-    let config = ProjectConfig::from_root(project_root).any_union()?;
+    let config =
+        match &args.root {
+            None => {
+                let project_root = fs::canonicalize(".").any_union()?;
+                ProjectConfig::from_root(project_root).any_union()?
+            },
+            Some(root) => {
+                let project_root = fs::canonicalize(root).any_union()?;
+                ProjectConfig::from_root_exact(project_root).any_union()?
+            }
+        };
     match &args.command {
         Some(Commands::Clean) => {
             config.clean()?;

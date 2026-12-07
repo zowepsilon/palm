@@ -24,25 +24,46 @@ pub struct ProjectConfig {
 
 #[derive(Debug, Clone, Copy, Error)]
 #[error("ConfigParseError")]
-pub struct ConfigParseError;
+pub enum ConfigParseError {
+    Syntax(&'static str),
+    ManifestNotFound
+}
 
 impl ProjectConfig {
-    pub fn from_root(root: impl AsRef<Path>) -> Result<Self, (io::Error, toml::de::Error, ConfigParseError)> {
-        let mut manifest_path = root.as_ref().to_owned();
+    pub fn from_root(mut root: PathBuf) -> Result<Self, (io::Error, toml::de::Error, ConfigParseError)> {
+        loop {
+            let mut manifest_path = root.clone();
+            manifest_path.push(MANIFEST);
+
+            // yes, this is a TOCTOU
+            if fs::exists(manifest_path).union()? {
+                break;
+            }
+
+            if !root.pop() {
+                return Err(ConfigParseError::ManifestNotFound).union()?;
+            }
+        }
+
+        ProjectConfig::from_root_exact(root)
+    }
+
+    pub fn from_root_exact(root: PathBuf) -> Result<Self, (io::Error, toml::de::Error, ConfigParseError)> {
+        let mut manifest_path = root.clone();
         manifest_path.push(MANIFEST);
-        let manifest_source = fs::read_to_string(&manifest_path).union()?;
+        let manifest_source = fs::read_to_string(&manifest_path)
+            .map_err(|_| ConfigParseError::ManifestNotFound).union()?;
 
         let table = manifest_source.parse::<Table>().union()?;
 
         let package = table
-            .get("package").ok_or(ConfigParseError).union()?
-            .as_table().ok_or(ConfigParseError).union()?;
+            .get("package").ok_or(ConfigParseError::Syntax("section `package` is missing")).union()?
+            .as_table().ok_or(ConfigParseError::Syntax("section `package` is missing")).union()?;
         let name = package
-            .get("name").ok_or(ConfigParseError).union()?
-            .as_str().ok_or(ConfigParseError).union()?;
+            .get("name").ok_or(ConfigParseError::Syntax("field `name` of section `package` is missing")).union()?
+            .as_str().ok_or(ConfigParseError::Syntax("field `name` of section `package` is missing")).union()?;
         let name = name.to_owned();
 
-        let root = root.as_ref().to_owned();
         Ok(ProjectConfig { name, root })
     }
 
