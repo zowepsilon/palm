@@ -3,17 +3,13 @@ use std::{collections::HashSet, io, path::PathBuf, process::{Command, ExitStatus
 use thiserror::Error;
 use eros::{IntoUnion, Result};
 
-use crate::{config::ProjectConfig, module_id::ModuleId, project::Project, state::{UnitKind, Units}};
+use crate::{library::Libraries, module_id::ModuleId, project::Project, state::{UnitKind, Units}, toolchain::{Runner, Toolchain}};
 
 #[derive(Error, Debug)]
 #[error("command `{:?}` exited ({})", self.0, self.1)]
 pub struct CommandFailed(pub Command, pub ExitStatus);
 
 pub type ActionError = (io::Error, CommandFailed);
-
-pub trait Toolchain {
-    fn run_action(&mut self, config: &ProjectConfig, action: Action) -> Result<(), ActionError>;
-}
 
 #[derive(Debug)]
 pub enum OcamlSourceKind { Impl, Intf }
@@ -76,10 +72,14 @@ impl Project<Units> {
         }
 
         actions.push(Action::BuildLib { module: self.config.root_module(), objects });
-        actions.push(Action::LinkExe {
-            main: self.config.root_module().child("main"),
-            lib: self.config.root_module(),
-        });
+
+        let main = self.config.root_module().child("main");
+        if self.state.0.contains_key(&main) {
+            actions.push(Action::LinkExe {
+                main,
+                lib: self.config.root_module(),
+            });
+        }
 
         actions
     }
@@ -165,12 +165,14 @@ impl Project<Units> {
         }
     }
 
-    pub fn build(&self, mut toolchain: impl Toolchain) -> Result<(), ActionError> {
+    pub fn build(&self, libraries: Libraries) -> Result<(), ActionError> {
+        let runner = if self.config.release { Runner::NATIVE } else { Runner::BYTECODE };
+        let mut toolchain = Toolchain::new(runner);
         let actions = self.actions();
-        self.config.init_build_folder().union()?;
+        self.config.create_state().union()?;
 
         for a in actions {
-            toolchain.run_action(&self.config, a)?;
+            toolchain.run_action(&self.config, &libraries, a)?;
         }
 
         Ok(())

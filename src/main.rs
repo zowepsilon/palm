@@ -2,11 +2,13 @@ use std::{fs, path::PathBuf, process};
 use eros::{IntoAnyUnion, Result};
 use clap::{CommandFactory, Parser, Subcommand};
 
-use crate::{actions::CommandFailed, config::ProjectConfig, toolchain::{Ocaml, Runner}};
+use crate::{actions::CommandFailed, config::ProjectConfig, toolchain::Runner};
 
 mod actions;
 mod toolchain;
 mod config;
+mod library;
+mod meta;
 mod module_id;
 mod opam_file;
 mod project;
@@ -49,7 +51,7 @@ enum Commands {
 fn main() -> Result<()> {
     let args = Cli::parse();
 
-    let config =
+    let mut config =
         match &args.root {
             None => {
                 let project_root = fs::canonicalize(".").any_union()?;
@@ -67,8 +69,8 @@ fn main() -> Result<()> {
         Some(Commands::Build { release, clean }) => {
             if *clean { config.clean()?; }
 
-            let runner = if *release { Runner::NATIVE } else { Runner::BYTECODE };
-            if let Err(e) = config.build(Ocaml::new(runner)) {
+            config.release = *release;
+            if let Err(e) = config.build() {
                 match e.narrow::<CommandFailed, _>() {
                     Ok(_) => (),
                     Err(e) => Err(e)?,
@@ -79,7 +81,8 @@ fn main() -> Result<()> {
             if *clean { config.clean()?; }
 
             let runner = if *release { Runner::NATIVE } else { Runner::BYTECODE };
-            let config = match config.build(Ocaml::new(runner)) {
+            config.release = *release;
+            let config = match config.build() {
                 Ok(config) => Some(config),
                 Err(e) => {
                     match e.narrow::<CommandFailed, _>() {

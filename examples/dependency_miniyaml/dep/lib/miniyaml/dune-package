@@ -1,0 +1,33 @@
+(lang dune 3.25)
+(name miniyaml)
+(version 0.1.0)
+(sections (lib .) (libexec .) (doc ../../doc/miniyaml))
+(files
+ (lib
+  (META
+   dune-package
+   opam
+   yaml.a
+   yaml.cma
+   yaml.cmi
+   yaml.cmt
+   yaml.cmti
+   yaml.cmx
+   yaml.cmxa
+   yaml.ml
+   yaml.mli))
+ (libexec (yaml.cmxs))
+ (doc (CHANGELOG.md LICENSE README.md)))
+(library
+ (name miniyaml)
+ (kind normal)
+ (archives (byte yaml.cma) (native yaml.cmxa))
+ (plugins (byte yaml.cma) (native yaml.cmxs))
+ (native_archives yaml.a)
+ (main_module_name Yaml)
+ (modes byte native)
+ (modules
+  (singleton
+   (obj_name yaml)
+   (visibility public)
+   (source (path Yaml) (intf (path yaml.mli)) (impl (path yaml.ml))))))

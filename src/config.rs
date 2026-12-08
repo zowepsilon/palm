@@ -2,31 +2,39 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use eros::{IntoUnion, ReshapeUnion, Result};
+use eros::{IntoUnion, Result, ReshapeUnion};
 use thiserror::Error;
 use toml::Table;
 
-use crate::actions::{CommandFailed, Toolchain};
+use crate::actions::{CommandFailed};
+use crate::meta::MetaParseError;
 use crate::module_id::ModuleId;
 use crate::project::Project;
-use crate::utils;
+use crate::{library::Libraries, utils};
 
 const MANIFEST: &str = "palm.toml";
 pub const BUILD_FOLDER: &str = ".palm";
 pub const SOURCE_FOLDER: &str = "src";
 const OBJECT_FOLDER: &str = "obj";
+const DEPENDENCIES_FOLDER: &str = "dep";
 
 #[derive(Debug)]
 pub struct ProjectConfig {
     pub name: String,
     pub root: PathBuf,
+    #[expect(unused)]
+    pub dependencies: Vec<String>,
+    pub release: bool,
 }
 
-#[derive(Debug, Clone, Copy, Error)]
-#[error("ConfigParseError")]
+#[derive(Debug, Clone, Error)]
 pub enum ConfigParseError {
+    #[error("syntax error in {MANIFEST}: {0}")]
     Syntax(&'static str),
-    ManifestNotFound
+    #[error("could not find a {MANIFEST}")]
+    ManifestNotFound,
+    #[error("invalid project name `{0}`")]
+    IncorrectProjectName(String),
 }
 
 impl ProjectConfig {
@@ -59,12 +67,32 @@ impl ProjectConfig {
         let package = table
             .get("package").ok_or(ConfigParseError::Syntax("section `package` is missing")).union()?
             .as_table().ok_or(ConfigParseError::Syntax("section `package` is missing")).union()?;
+
         let name = package
             .get("name").ok_or(ConfigParseError::Syntax("field `name` of section `package` is missing")).union()?
-            .as_str().ok_or(ConfigParseError::Syntax("field `name` of section `package` is missing")).union()?;
-        let name = name.to_owned();
+            .as_str().ok_or(ConfigParseError::Syntax("field `name` of section `package` is missing")).union()?
+            .to_owned();
 
-        Ok(ProjectConfig { name, root })
+        if !is_valid_project_name(&name) {
+            // return is mandatory to satisfy the borrow checker,
+            // even though it is never reached
+            return Err(ConfigParseError::IncorrectProjectName(name)).union()?;
+        }
+
+        let dependencies = match table.get("dependencies") {
+            Some(deps) => {
+                let deps = deps.as_table().ok_or(ConfigParseError::Syntax("section `dependencies` is missing")).union()?;
+                let deps = deps.iter().map(|(name, _version)| {
+                    name.clone()
+                    // TODO: dependency versioning
+                }).collect();
+
+                deps
+            },
+            None => Vec::new(),
+        };
+
+        Ok(ProjectConfig { name, root, dependencies, release: false })
     }
 
     pub fn root_module(&self) -> ModuleId {
@@ -104,7 +132,6 @@ impl ProjectConfig {
 
     fn source_root(&self) -> PathBuf {
         let mut path = self.state_root();
-        path.push(self.name.clone());
         path.push(SOURCE_FOLDER);
 
         path
@@ -112,8 +139,15 @@ impl ProjectConfig {
 
     pub fn object_root(&self) -> PathBuf {
         let mut path = self.state_root();
-        path.push(self.name.clone());
         path.push(OBJECT_FOLDER);
+
+        path
+    }
+
+    pub fn dependency_root(&self) -> PathBuf {
+        let mut path = self.state_root();
+        path.pop();
+        path.push(DEPENDENCIES_FOLDER);
 
         path
     }
@@ -132,7 +166,7 @@ impl ProjectConfig {
         Ok(())
     }
 
-    pub fn init_build_folder(&self) -> io::Result<()> {
+    pub fn create_state(&self) -> io::Result<()> {
         let mut build_root = self.root.clone();
         build_root.push(BUILD_FOLDER);
         fs::create_dir_all(build_root)?;
@@ -143,10 +177,21 @@ impl ProjectConfig {
     }
 
     pub fn clean(&self) -> io::Result<()> {
-        fs::remove_dir_all(self.state_root())
+        match fs::remove_dir_all(self.state_root()) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            other => other,    
+        }
     }
 
-    pub fn build(self, toolchain: impl Toolchain) -> Result<Self, (walkdir::Error, io::Error, CommandFailed)> {
+    pub fn build(self) -> Result<Self, (walkdir::Error, io::Error, CommandFailed, MetaParseError)> {
+        let libraries = Libraries::resolve(&self).widen()?;
+
+        // eprintln!("Libs:");
+        // for (name, lib) in &libraries.libraries {
+        //     dbg!();
+        //     eprintln!("  {name}: {lib:?}");
+        // }
+
         let project = Project::from_config(self);
         let project =  project.walk_sources().widen()?;
         let project = project.compute_dependencies();
@@ -155,8 +200,12 @@ impl ProjectConfig {
             panic!("dependency cycle detected");
         }
 
-        project.build(toolchain).widen()?;
+        project.build(libraries).widen()?;
 
         Ok(project.config)
     }
+}
+
+fn is_valid_project_name(name: &str) -> bool {
+    name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }

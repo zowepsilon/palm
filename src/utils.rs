@@ -90,6 +90,7 @@ pub fn write_to_file(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> io::
 }
 
 pub fn execute_command(mut cmd: Command) -> eros::Result<(), ActionError> {
+    //dbg!(&cmd);
     let status = cmd.status().union()?;
 
     if !status.success() {

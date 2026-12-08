@@ -1,6 +1,6 @@
 use std::process::Command;
 
-use crate::{actions::{Action, ActionError, Toolchain}, config::ProjectConfig, utils};
+use crate::{actions::{Action, ActionError}, config::ProjectConfig, library::Libraries, utils};
 
 use eros::{IntoUnion, Result};
 
@@ -31,18 +31,18 @@ impl Runner {
 }
 
 #[derive(Debug)]
-pub(crate) struct Ocaml {
+pub(crate) struct Toolchain {
     runner: Runner,
 }
 
-impl Ocaml {
+impl Toolchain {
     pub fn new(runner: Runner) -> Self {
-        Ocaml { runner }
+        Toolchain { runner }
     }
 }
 
-impl Toolchain for Ocaml {
-    fn run_action(&mut self, config: &ProjectConfig, action: Action) -> Result<(), ActionError> {
+impl Toolchain {
+    pub fn run_action(&mut self, config: &ProjectConfig, libraries: &Libraries, action: Action) -> Result<(), ActionError> {
         let runner = self.runner;
 
         match action {
@@ -93,6 +93,7 @@ impl Toolchain for Ocaml {
                     .arg("-no-alias-deps")
                     .arg("-opaque")
                     .arg("-c")
+                    .args(libraries.external_includes())
                     .arg("-I")
                     .arg(&config.object_root())
                     .args(module.ancestors().flat_map(|ancestor| ["-open".to_string(), ancestor.mangled()]))
@@ -107,11 +108,13 @@ impl Toolchain for Ocaml {
                 let input = config.source_file(&module, "ml");
                 let output = config.object_file(&module, runner.object_ext);
 
+
                 let mut cmd = Command::new(runner.program);
                 cmd
                     .arg("-no-alias-deps")
                     .arg("-opaque")
                     .arg("-c")
+                    .args(libraries.external_includes())
                     .arg("-I")
                     .arg(&config.object_root());
 
@@ -147,6 +150,7 @@ impl Toolchain for Ocaml {
                 cmd
                     .arg("-o")
                     .arg(&output)
+                    .args(libraries.libraries.iter().flat_map(|(_, lib)| &lib.archives))
                     .arg(&lib_object)
                     .arg(&main_object);
 

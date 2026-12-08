@@ -14,11 +14,11 @@ You can then put `./target/release/palm` in your project root.
 ## Usage
 
 ```shell
-palm run # build and run your project, bytecode
-palm run --release # build and run your project, native
-palm build # build your project, same options as run
-palm clean # delete the .palm state directory
-palm help # print usage
+palm run            # build and run your project, bytecode
+palm run --release  # build and run your project, native
+palm build          # build your project, same options as run
+palm clean          # delete the .palm state directory
+palm help           # print usage
 ```
 
 Project structure (a template can be found in [examples/new](examples/new)):

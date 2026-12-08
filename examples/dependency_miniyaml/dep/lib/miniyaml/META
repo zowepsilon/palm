@@ -1,0 +1,7 @@
+version = "0.1.0"
+description = ""
+requires = ""
+archive(byte) = "yaml.cma"
+archive(native) = "yaml.cmxa"
+plugin(byte) = "yaml.cma"
+plugin(native) = "yaml.cmxs"
