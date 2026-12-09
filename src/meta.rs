@@ -45,7 +45,7 @@ enum AssignOp {
 }
 
 /// Every package of a `META` file, by full name (`elpi`, `elpi.trace`, `elpi.trace.atd`).
-pub type Packages = HashMap<String, Variables>;
+pub type Packages = Vec<(String, Variables)>;
 
 /// The definitions of each variable of a package, in file order.
 pub type Variables = HashMap<String, Vec<Definition>>;
@@ -127,7 +127,7 @@ impl Meta {
             }
         }
 
-        packages.insert(package, variables);
+        packages.push((package, variables));
     }
 }
 
