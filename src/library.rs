@@ -69,11 +69,18 @@ impl Libraries {
 pub struct Library {
     pub directory: PathBuf,
     pub archives: Vec<PathBuf>,
+    #[expect(unused)]
     pub requires: Vec<OpamLibName>,
 }
 
 impl Library {
-    fn from_meta(libraries: &BTreeMap<OpamLibName, Library>, name: &str, definitions: meta::Variables, config: &ProjectConfig, lib_root: PathBuf) -> (OpamLibName, Self) {
+    fn from_meta(
+        libraries: &BTreeMap<OpamLibName, Library>, 
+        name: &str,
+        definitions: meta::Variables,
+        config: &ProjectConfig,
+        lib_root: PathBuf
+    ) -> (OpamLibName, Self) {
         let mut name: Vec<_> = name.split(".").map(ToOwned::to_owned).collect();
 
         // directory

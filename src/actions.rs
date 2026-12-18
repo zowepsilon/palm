@@ -3,7 +3,7 @@ use std::{collections::HashSet, io, path::PathBuf, process::{Command, ExitStatus
 use thiserror::Error;
 use eros::{IntoUnion, Result};
 
-use crate::{library::Libraries, module_id::ModuleId, project::Project, state::{UnitKind, Units}, toolchain::{Runner, Toolchain}};
+use crate::{library::Libraries, module_id::ModuleId, project::Project, state::{UnitKind, Units}, toolchain::Toolchain};
 
 #[derive(Error, Debug)]
 #[error("command `{:?}` exited ({})", self.0, self.1)]
@@ -166,7 +166,7 @@ impl Project<Units> {
     }
 
     pub fn build(&self, libraries: Libraries) -> Result<(), ActionError> {
-        let runner = if self.config.release { Runner::NATIVE } else { Runner::BYTECODE };
+        let runner = self.config.runner();
         let mut toolchain = Toolchain::new(runner);
         let actions = self.actions();
         self.config.create_state().union()?;

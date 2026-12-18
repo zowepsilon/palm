@@ -89,8 +89,29 @@ pub fn write_to_file(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> io::
     fs::write(path, contents)
 }
 
-pub fn execute_command(mut cmd: Command) -> eros::Result<(), ActionError> {
-    //dbg!(&cmd);
+pub fn execute_command(mut cmd: Command, debug: bool) -> eros::Result<(), ActionError> {
+    if debug {
+        eprint!("{}\n    ", cmd.get_program().display());
+        let mut args = cmd.get_args();
+        while let Some(arg) = args.next() {
+            let mut arg = arg.display().to_string();
+
+            if arg.contains(' ') {
+                arg = format!("\"{arg}\"");
+            }
+
+            eprint!("{arg}");
+
+            match &*arg {
+                | "-I" | "-impl" | "-intf" | "-o" | "-cmi-file"
+                | "-intf-suffix" | "-open" | "-w"
+                    => eprint!(" "),
+                _ => eprint!("\n    "),
+            }
+        }
+
+        eprintln!();
+    }
     let status = cmd.status().union()?;
 
     if !status.success() {

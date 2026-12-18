@@ -82,7 +82,7 @@ impl Toolchain {
                     .arg("-impl")
                     .arg(input);
 
-                utils::execute_command(cmd)?;
+                utils::execute_command(cmd, config.debug)?;
             },
             Action::CompileIntf { module } => {
                 let input = config.source_file(&module, "mli");
@@ -102,7 +102,7 @@ impl Toolchain {
                     .arg("-intf")
                     .arg(input);
 
-                utils::execute_command(cmd)?;
+                utils::execute_command(cmd, config.debug)?;
             },
             Action::CompileImpl { module, has_intf } => {
                 let input = config.source_file(&module, "ml");
@@ -128,7 +128,7 @@ impl Toolchain {
                     .arg("-impl")
                     .arg(input);
 
-                utils::execute_command(cmd)?;
+                utils::execute_command(cmd, config.debug)?;
             },
             Action::BuildLib { module, objects } => {
                 let output = config.object_file(&module, runner.lib_ext);
@@ -139,7 +139,7 @@ impl Toolchain {
                     .arg(&output)
                     .args(objects.iter().map(|id| config.object_file(id, runner.object_ext)));
 
-                utils::execute_command(cmd)?;
+                utils::execute_command(cmd, config.debug)?;
             },
             Action::LinkExe { main, lib } => {
                 let main_object = config.object_file(&main, runner.object_ext);
@@ -154,7 +154,7 @@ impl Toolchain {
                     .arg(&lib_object)
                     .arg(&main_object);
 
-                utils::execute_command(cmd)?;
+                utils::execute_command(cmd, config.debug)?;
             },
         }
 

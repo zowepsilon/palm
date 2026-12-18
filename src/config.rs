@@ -10,6 +10,7 @@ use crate::actions::{CommandFailed};
 use crate::meta::MetaParseError;
 use crate::module_id::ModuleId;
 use crate::project::Project;
+use crate::toolchain::Runner;
 use crate::{library::Libraries, utils};
 
 const MANIFEST: &str = "palm.toml";
@@ -25,6 +26,7 @@ pub struct ProjectConfig {
     #[expect(unused)]
     pub dependencies: Vec<String>,
     pub release: bool,
+    pub debug: bool,
 }
 
 #[derive(Debug, Clone, Error)]
@@ -92,7 +94,7 @@ impl ProjectConfig {
             None => Vec::new(),
         };
 
-        Ok(ProjectConfig { name, root, dependencies, release: false })
+        Ok(ProjectConfig { name, root, dependencies, release: false, debug: false })
     }
 
     pub fn root_module(&self) -> ModuleId {
@@ -150,6 +152,10 @@ impl ProjectConfig {
         path.push(DEPENDENCIES_FOLDER);
 
         path
+    }
+
+    pub fn runner(&self) -> Runner {
+        if self.release { Runner::NATIVE } else { Runner::BYTECODE }
     }
 
     pub fn copy_file_and_prepend_line_directive(&self, from: &Path, to: &Path) -> io::Result<()> {

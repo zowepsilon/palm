@@ -2,7 +2,7 @@ use std::{fs, path::PathBuf, process};
 use eros::{IntoAnyUnion, Result};
 use clap::{CommandFactory, Parser, Subcommand};
 
-use crate::{actions::CommandFailed, config::ProjectConfig, toolchain::Runner};
+use crate::{actions::CommandFailed, config::ProjectConfig};
 
 mod actions;
 mod toolchain;
@@ -36,6 +36,8 @@ enum Commands {
         /// Delete the .palm state directory first
         #[arg(long)]
         clean: bool,
+        #[arg(long)]
+        debug: bool,
     },
     /// Build and run your project
     Run {
@@ -45,31 +47,43 @@ enum Commands {
         /// Delete the .palm state directory first
         #[arg(long)]
         clean: bool,
+        #[arg(long)]
+        debug: bool,
     }
+}
+
+fn config_from_args(root: &Option<PathBuf>, release: bool, clean: bool, debug: bool) -> Result<ProjectConfig> {
+    let mut ret = match root {
+        None => {
+            let project_root = fs::canonicalize(".").any_union()?;
+            ProjectConfig::from_root(project_root).any_union()?
+        },
+        Some(root) => {
+            let project_root = fs::canonicalize(root).any_union()?;
+            ProjectConfig::from_root_exact(project_root).any_union()?
+        }
+    };
+
+    ret.release = release;
+    ret.debug = debug;
+
+    if clean {
+        ret.clean()?;
+    }
+
+    Ok(ret)
 }
 
 fn main() -> Result<()> {
     let args = Cli::parse();
 
-    let mut config =
-        match &args.root {
-            None => {
-                let project_root = fs::canonicalize(".").any_union()?;
-                ProjectConfig::from_root(project_root).any_union()?
-            },
-            Some(root) => {
-                let project_root = fs::canonicalize(root).any_union()?;
-                ProjectConfig::from_root_exact(project_root).any_union()?
-            }
-        };
     match &args.command {
         Some(Commands::Clean) => {
-            config.clean()?;
+            let _ = config_from_args(&args.root, false, true, false)?;
         },
-        Some(Commands::Build { release, clean }) => {
-            if *clean { config.clean()?; }
+        Some(Commands::Build { release, clean, debug }) => {
+            let config = config_from_args(&args.root, *release, *clean, *debug)?;
 
-            config.release = *release;
             if let Err(e) = config.build() {
                 match e.narrow::<CommandFailed, _>() {
                     Ok(_) => (),
@@ -77,11 +91,9 @@ fn main() -> Result<()> {
                 }
             }
         },
-        Some(Commands::Run { release, clean }) => {
-            if *clean { config.clean()?; }
+        Some(Commands::Run { release, clean, debug }) => {
+            let config = config_from_args(&args.root, *release, *clean, *debug)?;
 
-            let runner = if *release { Runner::NATIVE } else { Runner::BYTECODE };
-            config.release = *release;
             let config = match config.build() {
                 Ok(config) => Some(config),
                 Err(e) => {
@@ -93,14 +105,15 @@ fn main() -> Result<()> {
             };
 
             if let Some(config) = config {
-                process::Command::new(config.executable_file(runner.exe_ext))
-                    .status().any_union()?;
+                process::Command::new(
+                    config.executable_file(config.runner().exe_ext)
+                ).status().any_union()?;
             }
         },
         None => {
             Cli::command().print_help().any_union()?;
         },
-    };
+    }
 
 
 
