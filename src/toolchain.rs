@@ -149,7 +149,7 @@ impl Toolchain {
                 cmd
                     .arg("-o")
                     .arg(&output)
-                    .args(libraries.libraries.values().flat_map(|lib| &lib.archives))
+                    .args(libraries.archives())
                     .arg(&lib_object)
                     .arg(&main_object);
 

@@ -118,16 +118,17 @@ impl Meta {
     fn flatten_into(self, package: String, packages: &mut Packages) {
         let mut variables = Variables::new();
 
+        let mut subpackages = Vec::new();
         for entry in self.entries {
             match entry {
                 Entry::Variable { name, predicates, op, value } =>
                     variables.entry(name).or_default().push(Definition { predicates, op, value }),
                 Entry::Package { name, meta } =>
-                    meta.flatten_into(format!("{package}.{name}"), packages),
+                    meta.flatten_into(format!("{package}.{name}"), &mut subpackages),
             }
         }
-
         packages.push((package, variables));
+        packages.append(&mut subpackages);
     }
 }
 

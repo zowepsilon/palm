@@ -23,7 +23,6 @@ const DEPENDENCIES_FOLDER: &str = "dep";
 pub struct ProjectConfig {
     pub name: String,
     pub root: PathBuf,
-    #[expect(unused)]
     pub dependencies: Vec<String>,
     pub release: bool,
     pub debug: bool,

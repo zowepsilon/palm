@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, fs, io::{self, ErrorKind}, path::PathBuf};
+use std::{collections::{BTreeMap, HashSet}, fs, io::{self, ErrorKind}, path::PathBuf};
 
 use eros::{IntoUnion, Result};
 
@@ -7,16 +7,16 @@ use crate::{config::ProjectConfig, meta::{self, MetaParseError}};
 pub type OpamLibName = Vec<String>;
 
 pub struct Libraries {
-    pub libraries: BTreeMap<OpamLibName, Library>,
+    libraries: Vec<(OpamLibName, Library)>,
 }
 
 impl Libraries {
     fn empty() -> Self {
-        Libraries { libraries: BTreeMap::default() }
+        Libraries { libraries: Vec::default() }
     }
 
     pub fn resolve(config: &ProjectConfig) -> Result<Self, (io::Error, MetaParseError)> {
-        let mut libraries = BTreeMap::default();
+        let mut library_index = BTreeMap::default();
 
         if !fs::exists(config.dependency_root()).union()? {
             return Ok(Libraries::empty());
@@ -44,8 +44,8 @@ impl Libraries {
                     let sublibs = meta::parse(package_name, &package_meta).union()?;
 
                     for (name, definitions) in sublibs {
-                        let (name, lib) = Library::from_meta(&libraries, &name, definitions, config, lib_root.clone());
-                        libraries.insert(name, lib);
+                        let (name, lib) = Library::from_meta(&library_index, &name, definitions, config, lib_root.clone());
+                        library_index.insert(name, lib);
                     }
                 },
                 Err(e) if e.kind() == ErrorKind::NotFound => (),
@@ -53,6 +53,12 @@ impl Libraries {
             }
         }
 
+        let mut libraries = Vec::new();
+        let mut visited = HashSet::new();
+        let mut iter = library_index.keys();
+        while let Some(id) = iter.next() {
+            Self::visit_library(id, &library_index, &mut visited, &mut libraries);
+        }
         // TODO: sort libraries by dependency order
 
         Ok(Libraries { libraries })
@@ -60,22 +66,40 @@ impl Libraries {
 
     pub fn external_includes(&self) -> impl Iterator<Item=String> {
         self.libraries
-            .values()
-            .flat_map(|lib| ["-I".to_string(), lib.directory.to_string_lossy().into_owned()])
+            .iter()
+            .flat_map(|(_, lib)| ["-I".to_string(), lib.directory.to_string_lossy().into_owned()])
+    }
+
+    pub fn archives(&self) -> impl Iterator<Item=&PathBuf> {
+        self.libraries.iter().flat_map(|(_, lib)| &lib.archives)
+    }
+
+    fn visit_library<'a>(id: &'a OpamLibName, library_index: &'a BTreeMap<OpamLibName, Library>, visited: &mut HashSet<&'a OpamLibName>, libraries: &mut Vec<(OpamLibName, Library)>) {
+        if visited.contains(id) {
+            return;
+        }
+        visited.insert(id);
+        
+        let lib = &library_index[id];
+
+        for dep in &lib.requires {
+            Self::visit_library(dep, library_index, visited, libraries);
+        }
+
+        libraries.push((id.clone(), lib.clone()));
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Library {
     pub directory: PathBuf,
     pub archives: Vec<PathBuf>,
-    #[expect(unused)]
     pub requires: Vec<OpamLibName>,
 }
 
 impl Library {
     fn from_meta(
-        libraries: &BTreeMap<OpamLibName, Library>, 
+        library_index: &BTreeMap<OpamLibName, Library>, 
         name: &str,
         definitions: meta::Variables,
         config: &ProjectConfig,
@@ -89,7 +113,7 @@ impl Library {
             directory = lib_root.join(&name[0]);
         } else {
             let last = name.pop().expect("empty library name");
-            directory = libraries[&name].directory.clone();
+            directory = library_index[&name].directory.clone();
             name.push(last);
         }
         
