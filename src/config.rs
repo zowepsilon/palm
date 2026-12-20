@@ -83,13 +83,12 @@ impl ProjectConfig {
 
         let dependencies = match table.get("dependencies") {
             Some(deps) => {
-                let deps = deps.as_table().ok_or(ConfigParseError::Syntax("section `dependencies` is missing")).union()?;
-                let deps = deps.iter().map(|(name, _version)| {
-                    name.clone()
-                    // TODO: dependency versioning
-                }).collect();
-
-                deps
+                deps.as_table()
+                    .ok_or(ConfigParseError::Syntax("section `dependencies` is missing")).union()?
+                    .iter().map(|(name, _version)| {
+                        name.clone()
+                        // TODO: dependency versioning
+                    }).collect()
             },
             None => Vec::new(),
         };

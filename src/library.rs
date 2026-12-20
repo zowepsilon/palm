@@ -41,7 +41,7 @@ impl Libraries {
 
             match fs::read_to_string(&meta_path) {
                 Ok(package_meta) => {
-                    let sublibs = meta::parse(&package_name, &package_meta).union()?;
+                    let sublibs = meta::parse(package_name, &package_meta).union()?;
 
                     for (name, definitions) in sublibs {
                         let (name, lib) = Library::from_meta(&libraries, &name, definitions, config, lib_root.clone());
@@ -60,8 +60,8 @@ impl Libraries {
 
     pub fn external_includes(&self) -> impl Iterator<Item=String> {
         self.libraries
-            .iter()
-            .flat_map(|(_, lib)| ["-I".to_string(), lib.directory.to_string_lossy().into_owned()])
+            .values()
+            .flat_map(|lib| ["-I".to_string(), lib.directory.to_string_lossy().into_owned()])
     }
 }
 

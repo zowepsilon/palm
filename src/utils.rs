@@ -92,8 +92,7 @@ pub fn write_to_file(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> io::
 pub fn execute_command(mut cmd: Command, debug: bool) -> eros::Result<(), ActionError> {
     if debug {
         eprint!("{}\n    ", cmd.get_program().display());
-        let mut args = cmd.get_args();
-        while let Some(arg) = args.next() {
+        for arg in cmd.get_args() {
             let mut arg = arg.display().to_string();
 
             if arg.contains(' ') {

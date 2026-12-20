@@ -67,7 +67,7 @@ impl Project<Units> {
 
         let mut objects = Vec::new();
         let mut visited = HashSet::new();
-        for (id, _) in &self.state.0 {
+        for id in self.state.0.keys() {
             self.actions_compile(id, &mut visited, &mut actions, &mut objects);
         }
 

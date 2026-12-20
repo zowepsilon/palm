@@ -95,7 +95,7 @@ impl Toolchain {
                     .arg("-c")
                     .args(libraries.external_includes())
                     .arg("-I")
-                    .arg(&config.object_root())
+                    .arg(config.object_root())
                     .args(module.ancestors().flat_map(|ancestor| ["-open".to_string(), ancestor.mangled()]))
                     .arg("-o")
                     .arg(output)
@@ -108,7 +108,6 @@ impl Toolchain {
                 let input = config.source_file(&module, "ml");
                 let output = config.object_file(&module, runner.object_ext);
 
-
                 let mut cmd = Command::new(runner.program);
                 cmd
                     .arg("-no-alias-deps")
@@ -116,7 +115,7 @@ impl Toolchain {
                     .arg("-c")
                     .args(libraries.external_includes())
                     .arg("-I")
-                    .arg(&config.object_root());
+                    .arg(config.object_root());
 
                 // https://github.com/ocaml/dune/blob/55b12ccc0c838754c17df67827b21066fbbca9dd/src/dune_rules/module_compilation.ml#L4
                 if has_intf { cmd.arg("-intf-suffix").arg(".ml"); }
@@ -150,7 +149,7 @@ impl Toolchain {
                 cmd
                     .arg("-o")
                     .arg(&output)
-                    .args(libraries.libraries.iter().flat_map(|(_, lib)| &lib.archives))
+                    .args(libraries.libraries.values().flat_map(|lib| &lib.archives))
                     .arg(&lib_object)
                     .arg(&main_object);
 
