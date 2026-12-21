@@ -171,9 +171,7 @@ impl ProjectConfig {
     }
 
     pub fn create_state(&self) -> io::Result<()> {
-        let mut build_root = self.root.clone();
-        build_root.push(BUILD_FOLDER);
-        fs::create_dir_all(build_root)?;
+        fs::create_dir_all(self.state_root())?;
         fs::create_dir_all(self.source_root())?;
         fs::create_dir_all(self.object_root())?;
 
@@ -189,12 +187,6 @@ impl ProjectConfig {
 
     pub fn build(self) -> Result<Self, (walkdir::Error, io::Error, CommandFailed, MetaParseError)> {
         let libraries = Libraries::resolve(&self).widen()?;
-
-        // eprintln!("Libs:");
-        // for (name, lib) in &libraries.libraries {
-        //     dbg!();
-        //     eprintln!("  {name}: {lib:?}");
-        // }
 
         let project = Project::from_config(self);
         let project =  project.walk_sources().widen()?;

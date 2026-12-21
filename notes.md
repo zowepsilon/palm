@@ -12,7 +12,7 @@
 # Roadmap
 - [x] find how to build ocaml modules, link with external librairies, etc.
 - [x] automatic glue code generation for submodules, instead of Foo__bar
-- [ ] cargo-like cli/configuration
+- [x] cargo-like cli/configuration
 - [ ] incremental compilation while keeping warnings
 - [ ] integration with opam package repositories
 - [ ] do not depend on any external ocaml toolchain

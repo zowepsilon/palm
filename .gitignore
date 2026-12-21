@@ -1,3 +1,4 @@
 target/
 samples/
 **/.palm
+palm_debug_state

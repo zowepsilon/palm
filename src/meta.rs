@@ -1,6 +1,6 @@
 //! Parser for findlib's `META` files.
 //!
-//! Reference: http://projects.camlcity.org/projects/dl/findlib-1.9.6/doc/ref-html/r759.html
+//! Reference: <http://projects.camlcity.org/projects/dl/findlib-1.9.6/doc/ref-html/r759.html>
 
 use std::{collections::HashMap, iter::Peekable, str::Chars};
 

@@ -7,6 +7,7 @@ use crate::{actions::CommandFailed, config::ProjectConfig};
 mod actions;
 mod toolchain;
 mod config;
+mod dependencies;
 mod library;
 mod meta;
 mod module_id;
@@ -49,7 +50,8 @@ enum Commands {
         clean: bool,
         #[arg(long)]
         debug: bool,
-    }
+    },
+    Refresh,
 }
 
 fn config_from_args(root: &Option<PathBuf>, release: bool, clean: bool, debug: bool) -> Result<ProjectConfig> {
@@ -110,6 +112,9 @@ fn main() -> Result<()> {
                 ).status().any_union()?;
             }
         },
+        Some(Commands::Refresh) => {
+            dependencies::check_and_refetch_repos().any_union()?;
+        }
         None => {
             Cli::command().print_help().any_union()?;
         },

@@ -16,6 +16,10 @@ impl Libraries {
     }
 
     pub fn resolve(config: &ProjectConfig) -> Result<Self, (io::Error, MetaParseError)> {
+        for dep in &config.dependencies {
+            println!("{dep}");
+        }
+
         let mut library_index = BTreeMap::default();
 
         if !fs::exists(config.dependency_root()).union()? {
@@ -59,7 +63,6 @@ impl Libraries {
         while let Some(id) = iter.next() {
             Self::visit_library(id, &library_index, &mut visited, &mut libraries);
         }
-        // TODO: sort libraries by dependency order
 
         Ok(Libraries { libraries })
     }
