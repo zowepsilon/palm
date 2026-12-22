@@ -1,6 +1,6 @@
 # Palm
 
-A work-in-progress build system for OCaml, inspired by cargo.
+A work-in-progress build system & package manager for OCaml, inspired by cargo.
 
 ## Installation
 
@@ -18,6 +18,7 @@ palm run            # build and run your project, bytecode
 palm run --release  # build and run your project, native
 palm build          # build your project, same options as run
 palm clean          # delete the .palm state directory
+palm refresh        # force redownloading package repositories
 palm help           # print usage
 ```
 
