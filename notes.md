@@ -16,6 +16,6 @@
 - [ ] incremental compilation while keeping warnings
 - [ ] integration with opam package repositories
 - [ ] do not depend on any external ocaml toolchain
-- [ ] seemless interface with opam/automatic generation of opam files for publishing
+- [ ] seemless interface with opam/automatic generation of opam eiles for publishing
 - [ ] ocamllex/menhir support
 - [ ] ppxlib support

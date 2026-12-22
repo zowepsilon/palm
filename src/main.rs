@@ -11,7 +11,7 @@ mod dependencies;
 mod library;
 mod meta;
 mod module_id;
-mod opam_file;
+mod opam;
 mod project;
 mod state;
 mod utils;
