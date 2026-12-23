@@ -112,12 +112,8 @@ fn main() -> Result<()> {
                 ).status().any_union()?;
             }
         },
-        Some(Commands::Refresh) => {
-            dependencies::check_and_refetch_repos().any_union()?;
-        }
-        None => {
-            Cli::command().print_help().any_union()?;
-        },
+        Some(Commands::Refresh) => dependencies::check_and_refetch_repos().any_union()?,
+        None => Cli::command().print_help().any_union()?,
     }
 
 

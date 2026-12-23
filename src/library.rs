@@ -4,7 +4,7 @@ use eros::{IntoUnion, Result};
 
 use crate::{config::ProjectConfig, meta::{self, MetaParseError}};
 
-pub type OpamLibName = Vec<String>;
+type OpamLibName = Vec<String>;
 
 pub struct Libraries {
     libraries: Vec<(OpamLibName, Library)>,
@@ -16,10 +16,6 @@ impl Libraries {
     }
 
     pub fn resolve(config: &ProjectConfig) -> Result<Self, (io::Error, MetaParseError)> {
-        for dep in &config.dependencies {
-            println!("{dep}");
-        }
-
         let mut library_index = BTreeMap::default();
 
         if !fs::exists(config.dependency_root()).union()? {
@@ -94,10 +90,10 @@ impl Libraries {
 }
 
 #[derive(Debug, Clone)]
-pub struct Library {
-    pub directory: PathBuf,
-    pub archives: Vec<PathBuf>,
-    pub requires: Vec<OpamLibName>,
+struct Library {
+    directory: PathBuf,
+    archives: Vec<PathBuf>,
+    requires: Vec<OpamLibName>,
 }
 
 impl Library {

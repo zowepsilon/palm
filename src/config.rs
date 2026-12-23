@@ -14,16 +14,16 @@ use crate::toolchain::Runner;
 use crate::{library::Libraries, utils};
 
 const MANIFEST: &str = "palm.toml";
-pub const BUILD_FOLDER: &str = ".palm";
+const BUILD_FOLDER: &str = ".palm";
 pub const SOURCE_FOLDER: &str = "src";
 const OBJECT_FOLDER: &str = "obj";
 const DEPENDENCIES_FOLDER: &str = "dep";
 
 #[derive(Debug)]
 pub struct ProjectConfig {
-    pub name: String,
+    name: String,
     pub root: PathBuf,
-    pub dependencies: Vec<String>,
+    dependencies: Vec<String>,
     pub release: bool,
     pub debug: bool,
 }
@@ -123,7 +123,7 @@ impl ProjectConfig {
         path
     }
 
-    pub fn state_root(&self) -> PathBuf {
+    fn state_root(&self) -> PathBuf {
         let mut path = self.root.clone();
         path.push(BUILD_FOLDER);
 

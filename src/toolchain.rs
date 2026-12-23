@@ -6,7 +6,7 @@ use eros::{IntoUnion, Result};
 
 /// The OCaml compiler to run, and the extensions of the files it produces.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Runner {
+pub struct Runner {
     program: &'static str,
     object_ext: &'static str,
     lib_ext: &'static str,
@@ -31,7 +31,7 @@ impl Runner {
 }
 
 #[derive(Debug)]
-pub(crate) struct Toolchain {
+pub struct Toolchain {
     runner: Runner,
 }
 

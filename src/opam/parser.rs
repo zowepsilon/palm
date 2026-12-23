@@ -8,7 +8,7 @@ use std::iter::Peekable;
 
 use thiserror::Error;
 
-use crate::opam::evaluation::{File, Item, Value};
+use crate::opam::{File, Item, Value};
 
 // TODO: report the position and what was expected
 #[derive(Debug, Clone, Copy, Error)]
