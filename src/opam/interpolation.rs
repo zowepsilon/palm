@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::opam::Value;
+use crate::opam::ast::Value;
 
 /// A variable reference: `var`, `pkg:var`, `_:var`, `a+b:var`, `var?if-true:if-false`...
 struct VarRef<'a> {

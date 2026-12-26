@@ -2,13 +2,12 @@
 //!
 //! Reference: <https://github.com/ocaml/opam-file-format/tree/2.2.0/src>
 
-#![expect(unused)]
+use std::{fs, io, iter::Peekable, path::PathBuf};
 
-use std::iter::Peekable;
-
+use eros::IntoUnion;
 use thiserror::Error;
 
-use crate::opam::{File, Item, Value};
+use crate::opam::ast::{File, Item, Value};
 
 // TODO: report the position and what was expected
 #[derive(Debug, Clone, Copy, Error)]
@@ -17,16 +16,17 @@ pub struct OpamParseError;
 
 type Result<T> = std::result::Result<T, OpamParseError>;
 
-pub fn parse(source: &str) -> Result<File> {
-    let tokens = lex(source)?;
+pub fn parse(path: PathBuf) -> eros::Result<File, (OpamParseError, io::Error)> {
+    let source = fs::read_to_string(&path).union()?;
+    let tokens = lex(&source).union()?;
     let mut parser = Parser { tokens: tokens.into_iter().peekable() };
 
     let mut items = Vec::new();
     while parser.tokens.peek().is_some() {
-        items.push(parser.item()?);
+        items.push(parser.item().union()?);
     }
 
-    Ok(File { items })
+    Ok(File { path, items })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -1,137 +1,73 @@
-use std::{env, fs::{self, File}, io::{self, ErrorKind::NotFound, Write}, path::PathBuf, sync::LazyLock};
+use std::{collections::{BTreeMap, HashSet}, io};
 
-use eros::{IntoUnion, ReshapeUnion};
-use reqwest::{Url, blocking::Client, header::ETAG};
-use serde::{Serialize, Deserialize};
-use flate2::read::GzDecoder;
-use tar::Archive;
+use eros::ReshapeUnion;
 
-use crate::config::ProjectConfig;
+use crate::{config::ProjectConfig, dependencies::{package::OpamPackageNotFound, state::GlobalState}, opam::{self, OpamParseError, Package, PackageName, PartialPackage}};
 
-static REPO_STATE_SUBDIR: &str = "repo";
+pub mod state;
+pub mod package;
 
-static PALM_STATE_DIR: LazyLock<PathBuf> = LazyLock::new(|| {
-    let dir =
-    match env::var_os("PALM_STATE_DIR") {
-        Some(dir) => PathBuf::from(dir),
-        None => 
-            xdg::BaseDirectories::with_prefix("palm")
-            .get_data_home()
-            .expect("You have no $HOME, congratulations. Please file a bug report."),
-    };
+type ResolveErrors = (io::Error, url::ParseError, serde_json::Error, reqwest::Error, package::OpamPackageNotFound, opam::OpamParseError);
 
-    fs::create_dir_all(&dir)
-        .expect("could not create the global palm state directory");
-    fs::create_dir_all(dir.join(REPO_STATE_SUBDIR))
-        .expect("could not create the global palm state directory");
+pub fn resolve(config: &ProjectConfig) -> eros::Result<Vec<Package>, ResolveErrors> {
+    let state = GlobalState::read_from_disk().widen()?;
 
-    dir
-});
-
-static CLIENT: LazyLock<Client> = LazyLock::new(Client::new);
-
-#[derive(Debug, Serialize, Deserialize)]
-struct RepoEntry {
-    name: String,
-    url: String,
-    etag: Box<[u8]>,
-}
-
-impl RepoEntry {
-    fn check_for_update(&self) -> eros::Result<bool, (url::ParseError,)> {
-        let url = Url::parse(&self.url)
-            .union()?
-            .join("index.tar.gz")
-            .union()?;
-
-        let Ok(response) = CLIENT.head(url).send()
-            else { return Ok(false) };
-
-        if !response.status().is_success() {
-            eprintln!("Warning: could not reach repository \"{}\" ({})", self.name, self.url);
-            return Ok(false);
-        }
-
-        let Some(server_etag) = response.headers().get(ETAG)
-        else {
-            eprintln!("Warning: repository \"{}\" ({}) does not support etag", self.name, self.url);
-            return Ok(false)
-        };
-
-        Ok(server_etag.as_bytes() != &*self.etag)
+    let mut resolution = BTreeMap::new();
+    for dep in &config.dependencies {
+        choose_latest(&state, &mut resolution, dep.clone()).widen()?;
     }
 
-    fn update(&mut self) -> eros::Result<(), (url::ParseError, reqwest::Error, io::Error)> {
-        let url = Url::parse(&self.url)
-            .union()?
-            .join("index.tar.gz")
-            .union()?;
+    let resolution: BTreeMap<_, _> = resolution
+        .iter()
+        .map(|(name, partial)| (name, Package::from_partial(partial, &resolution)))
+        .collect();
 
-        let response = CLIENT.get(url).send().union()?;
+    let transitive_dependencies = sort_resolution(resolution).widen()?;
 
-        let maybe_server_etag = response.headers().get(ETAG).cloned();
+    Ok(transitive_dependencies)
+}
 
-        let contents_tgz = response.bytes().union()?;
-        let content_tar = GzDecoder::new(&contents_tgz[..]);
-        let mut contents = Archive::new(content_tar);
-
-        let local_repo = PALM_STATE_DIR.join(REPO_STATE_SUBDIR).join(&self.name);
-        contents.unpack(local_repo).union()?;
-
-        if let Some(server_etag) = maybe_server_etag {
-            self.etag = server_etag.as_bytes().into();
-        }
-
-        Ok(())
+fn choose_latest(state: &GlobalState, resolution: &mut BTreeMap<PackageName, PartialPackage>, dep: PackageName) -> eros::Result<(), (OpamParseError, io::Error, OpamPackageNotFound)> {
+    if resolution.contains_key(&dep) {
+        return Ok(());
     }
-}
+    let versions = state.get_package_versions(&dep).widen()?;
+    let (latest, manifest_path) = versions.into_iter().rev().next().expect("version list is always nonempty");
 
-#[derive(Debug, Serialize, Deserialize)]
-struct GlobalState {
-    repos: Vec<RepoEntry>,
-}
+    let package = PartialPackage::from_file(dep.clone(), latest.clone(), manifest_path).widen()?;
+    resolution.insert(dep, package.clone());
 
-impl Default for GlobalState {
-    fn default() -> Self { 
-        Self {
-            repos: vec![RepoEntry {
-                name: "opam-default".to_string(),
-                url: "https://opam.ocaml.org/".to_string(),
-                etag: Box::new([]),
-            }]
+    for clause in &package.dependency_constraints {
+        for subdep in clause {
+            choose_latest(state, resolution, subdep.package.clone())?;
         }
     }
-}
-
-pub fn check_and_refetch_repos() -> eros::Result<(), (io::Error, url::ParseError, serde_json::Error, reqwest::Error)> {
-    let state_file_path = PALM_STATE_DIR.join("state.json");
-    let mut state: GlobalState =
-    match File::open(&state_file_path) {
-        Ok(file) => serde_json::from_reader(file).union()?,
-        Err(e) if e.kind() == NotFound => GlobalState::default(),
-        err => err.map(|_| unreachable!()).union()?,
-    };
-
-    for repo in &mut state.repos {
-        if repo.check_for_update().widen()? {
-            eprint!("Repository \"{}\" ({}) was changed, updating... ", repo.name, repo.url);
-            io::stdout().flush().union()?;
-            match repo.update().widen() {
-                Ok(()) => eprintln!("Done!"),
-                err => { eprintln!("Failed!"); err? },
-            };
-            
-        } 
-    }
-
-    let mut state_file = File::create(&state_file_path).union()?;
-    serde_json::to_writer_pretty(&mut state_file, &state).union()?;
 
     Ok(())
 }
 
-fn resolve_dependencies(_config: &ProjectConfig) -> eros::Result<(), (io::Error, url::ParseError, serde_json::Error, reqwest::Error)> {
-    check_and_refetch_repos()?;
+fn sort_resolution(resolution: BTreeMap<&PackageName, Package>) -> eros::Result<Vec<Package>, ()> {
+    // TODO: detect dependency cycles
+    fn sort_inner<'p>(name: &'p PackageName, resolution: &'p BTreeMap<&PackageName, Package>, visited: &mut HashSet<&'p PackageName>, out: &mut Vec<Package>) {
+        if visited.contains(name) {
+            return;
+        }
+        visited.insert(name);
 
-    Ok(())
+        let package = resolution.get(name).unwrap();
+
+        for dep in package.dependencies.keys() {
+            sort_inner(dep, resolution, visited, out);
+        }
+
+        out.push(package.clone());
+    }
+
+    let mut out = Vec::new();
+    let mut visited = HashSet::new();
+    for name in resolution.keys() {
+        sort_inner(name, &resolution, &mut visited, &mut out);
+    }
+
+    Ok(out)
 }

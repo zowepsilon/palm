@@ -2,7 +2,7 @@ use std::{collections::{BTreeMap, HashSet}, fs, io::{self, ErrorKind}, path::Pat
 
 use eros::{IntoUnion, Result};
 
-use crate::{config::ProjectConfig, meta::{self, MetaParseError}};
+use crate::{config::ProjectConfig, dependencies, meta::{self, MetaParseError}};
 
 type OpamLibName = Vec<String>;
 
@@ -16,6 +16,8 @@ impl Libraries {
     }
 
     pub fn resolve(config: &ProjectConfig) -> Result<Self, (io::Error, MetaParseError)> {
+        let _resolution = dependencies::resolve(config);
+
         let mut library_index = BTreeMap::default();
 
         if !fs::exists(config.dependency_root()).union()? {

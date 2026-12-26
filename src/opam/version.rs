@@ -1,4 +1,4 @@
-use std::cmp::Ordering;
+use std::{cmp::Ordering, fmt::Debug};
 
 enum Token {
     Str(String),
@@ -125,12 +125,37 @@ fn compare_parts(x: &str, y: &str) -> Ordering {
     }}
 }
 
-pub(super) fn compare_versions(x: &str, y: &str) -> Ordering {
-    let (x_head, x_tail) = x.rsplit_once('-').unwrap_or((x, ""));
-    let (y_head, y_tail) = y.rsplit_once('-').unwrap_or((y, ""));
+#[derive(Clone)]
+pub struct OpamVersion(pub String);
 
-    match compare_parts(x_head, y_head) {
-        Ordering::Equal => compare_parts(x_tail, y_tail),
-        o => o
+impl Ord for OpamVersion {
+    fn cmp(&self, other: &Self) -> Ordering {
+        let (self_head, self_tail) = self.0.rsplit_once('-').unwrap_or((&self.0, ""));
+        let (other_head, other_tail) = other.0.rsplit_once('-').unwrap_or((&other.0, ""));
+
+        match compare_parts(self_head, other_head) {
+            Ordering::Equal => compare_parts(self_tail, other_tail),
+            o => o
+        }
+    }
+}
+
+impl PartialEq for OpamVersion {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl Eq for OpamVersion {}
+
+impl PartialOrd for OpamVersion {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Debug for OpamVersion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?}", self.0)
     }
 }

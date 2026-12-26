@@ -3,3 +3,4 @@ name = "dependency_miniyaml"
 
 [dependencies]
 miniyaml = "0.1.0"
+odoc = "*"

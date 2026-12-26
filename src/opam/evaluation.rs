@@ -1,16 +1,15 @@
-#![expect(unused)]
-
 use std::{cmp::Ordering, collections::HashMap};
 
-use clap::builder::Str;
-
-use crate::opam::{File, Item, Value};
-use crate::opam::compare::compare_versions;
+use crate::opam::ast::Value;
+use crate::opam::version::OpamVersion;
 use crate::opam::interpolation::{interpolate, resolve};
 
 /// How the elements of a group (or of the top-level list) of a package formula are joined
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Join { And, Or }
+pub enum Join {
+    And,
+    #[expect(dead_code)] Or,
+}
 
 impl Join {
     fn op(self) -> &'static str {
@@ -39,7 +38,7 @@ pub enum Ctx {
 impl Value {
     const EMPTY: Value = Value::Group(Vec::new());
 
-    fn eval(self, env: &mut HashMap<String, Value>, partial: bool, ctx: Ctx) -> Value {
+    pub fn eval(self, env: &HashMap<String, Value>, partial: bool, ctx: Ctx) -> Value {
         use Value::*;
 
         match self {
@@ -115,22 +114,22 @@ impl Value {
                         => Bool(left && right),
                     ("=", left, right)
                         if let (Some(left), Some(right)) = (left.cast_to_string(), right.cast_to_string())
-                        => Bool(compare_versions(&left, &right) == Ordering::Equal),
+                        => Bool(OpamVersion(left).cmp(&OpamVersion(right)) == Ordering::Equal),
                     ("!=", left, right)
                         if let (Some(left), Some(right)) = (left.cast_to_string(), right.cast_to_string())
-                        => Bool(compare_versions(&left, &right) != Ordering::Equal),
+                        => Bool(OpamVersion(left).cmp(&OpamVersion(right)) != Ordering::Equal),
                     ("<", left, right)
                         if let (Some(left), Some(right)) = (left.cast_to_string(), right.cast_to_string())
-                        => Bool(compare_versions(&left, &right) == Ordering::Less),
+                        => Bool(OpamVersion(left).cmp(&OpamVersion(right)) == Ordering::Less),
                     (">", left, right)
                         if let (Some(left), Some(right)) = (left.cast_to_string(), right.cast_to_string())
-                        => Bool(compare_versions(&left, &right) == Ordering::Greater),
+                        => Bool(OpamVersion(left).cmp(&OpamVersion(right)) == Ordering::Greater),
                     ("<=", left, right)
                         if let (Some(left), Some(right)) = (left.cast_to_string(), right.cast_to_string())
-                        => Bool(compare_versions(&left, &right) != Ordering::Greater),
+                        => Bool(OpamVersion(left).cmp(&OpamVersion(right)) != Ordering::Greater),
                     (">=", left, right)
                         if let (Some(left), Some(right)) = (left.cast_to_string(), right.cast_to_string())
-                        => Bool(compare_versions(&left, &right) != Ordering::Less),
+                        => Bool(OpamVersion(left).cmp(&OpamVersion(right)) != Ordering::Less),
                     (_, left, right) if partial => Undefined(Some(Box::new(BinOp(op, Box::new(left), Box::new(right))))),
                     (_, _, _) => Undefined(None)
                 }
@@ -151,7 +150,7 @@ impl Value {
                     // to be fully resolved before applying `?`
                     ("?", Undefined(_)) => Bool(false),
                     ("?", _) => Bool(true),
-                    ("!", arg) if !partial => Undefined(None),
+                    ("!", _) if !partial => Undefined(None),
                     ("!", arg) => Undefined(Some(Box::new(UnOp(op, Box::new(arg))))),
                     // version constraint with an undefined operand:
                     // opam drops the constraint but keeps the package
@@ -271,73 +270,4 @@ impl Value {
             _ => None,
         }
     }
-}
-
-
-fn process_opam_file(env: &mut HashMap<String, Value>, file: File) {    
-    let (mut opam_version, mut build, mut depends, mut url) = (None, None, None, None);
-
-    for item in file.items {
-        match item {
-            Item::Variable(key, value) =>
-                match &*key {
-                    "opam-version" => opam_version = Some(value),
-                    "build" => build = Some(value),
-                    "depends" => depends = Some(value),
-                    "name" if let Value::Str(_) = &value =>{
-                        env.insert("name".to_string(), value);
-                    },
-                    _ => (),
-                },
-            Item::Section { kind, name, items } =>
-                if kind == "url" {
-                    url = Some((name, items));
-                },
-        }
-    }
-
-    match opam_version {
-        Some(Value::Str(v)) if let "2.0" = &*v => (),
-        Some(ver) => panic!("unknown opam version {ver:?}"),
-        None => panic!("unknown opam version"),
-    }
-
-    let _ = depends;
-    let _ = url;
-
-    todo!("process_opam_file {build:?}")
-}
-
-fn test_opam_stuff() {
-    use Item::*;
-    use Value::*;
-
-    let ascend_sample = vec![
-        Variable("opam-version".into(), "2.0".into()),
-        Variable("name".into(), "ascend".into()),
-        Variable("build".into(), vec![
-            "dune".into(),
-            "build".into(),
-            "-p".into(),
-            Ident("name".to_string()),
-            "-j".into(),
-            Ident("jobs".to_string()),
-            "@install".into()
-        ].into()),
-
-    ];
-    let ascend_sample = File { items: ascend_sample };
-
-    let mut env = HashMap::from_iter([
-        ("opam-version", "2.6.1".into()),
-        ("jobs", 15.into()),
-        ("make", "make".into()),
-        ("arch", "x86_64".into()),
-        ("os", "linux".into()),
-        ("os-distribution", "linux".into()),
-        ("os-family", "archlinux".into()),
-        ("os-version", "7.2.9-arch1-1".into()),
-    ].into_iter().map(|(k, v)| (k.to_string(), v)));
-
-    process_opam_file(&mut env, ascend_sample);
 }

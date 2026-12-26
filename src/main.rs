@@ -2,7 +2,7 @@ use std::{fs, path::PathBuf, process};
 use eros::{IntoAnyUnion, Result};
 use clap::{CommandFactory, Parser, Subcommand};
 
-use crate::{actions::CommandFailed, config::ProjectConfig};
+use crate::{actions::CommandFailed, config::ProjectConfig, dependencies::state::GlobalState};
 
 mod actions;
 mod toolchain;
@@ -37,6 +37,7 @@ enum Commands {
         /// Delete the .palm state directory first
         #[arg(long)]
         clean: bool,
+        /// Print debug info such as commands run
         #[arg(long)]
         debug: bool,
     },
@@ -48,10 +49,16 @@ enum Commands {
         /// Delete the .palm state directory first
         #[arg(long)]
         clean: bool,
+        /// Print debug info such as commands run
         #[arg(long)]
         debug: bool,
     },
-    Refresh,
+    /// Update package repositories if needed
+    Refresh {
+        /// Redownload repositories without checking if they have changed
+        #[arg(short, long)]
+        force: bool,
+    },
 }
 
 fn config_from_args(root: &Option<PathBuf>, release: bool, clean: bool, debug: bool) -> Result<ProjectConfig> {
@@ -112,11 +119,13 @@ fn main() -> Result<()> {
                 ).status().any_union()?;
             }
         },
-        Some(Commands::Refresh) => dependencies::check_and_refetch_repos().any_union()?,
+        Some(Commands::Refresh { force }) => {
+            let mut state = GlobalState::read_from_disk().any_union()?;
+            state.refetch_repos(*force).any_union()?;
+            state.save_to_disk().any_union()?;
+        },
         None => Cli::command().print_help().any_union()?,
     }
-
-
 
     Ok(())
 }
